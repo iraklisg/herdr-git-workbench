@@ -35,8 +35,11 @@ To replace the shipped Changes panel, clone the layout you use
 then in `layouts/my-main.json` change the `changes` block to:
 
 ```json
-{ "id": "changes", "type": "block", "content": { "mod": "git-workbench" } }
+{ "id": "changes", "type": "block", "content": { "mod": "git-workbench", "props": { "bare": true } } }
 ```
+
+With `bare`, the panel has no border, corners or background of its own, like
+Herdr's Files and Changes panels in the `main` layout (Herdr 0.1.20 and later).
 
 A cloned layout does not get Herdr's later changes to the original layout.
 

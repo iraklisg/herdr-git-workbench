@@ -15,6 +15,11 @@ One card, like the Files view: radius 10px, 1px `theme().border` border,
 `theme().background` fill, 13px text in `theme().foreground`. It shows the
 list, or the diff of one file in its place.
 
+**Bare**: when the layout block's `props.bare` is `true`, like Herdr's own
+Files and Changes panels, there is no card: no border, radius or fill, so the
+layout's surface shows through. Both headers are then 32px with 12.5px text,
+no bottom border, and their titles and view tabs are medium, not semibold.
+
 **List view**:
 
 - **Header**, 42px, 14px side padding, 1px bottom border: two view tabs,

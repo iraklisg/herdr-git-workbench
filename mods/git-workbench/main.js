@@ -3,7 +3,7 @@
 // The repo list for a project is kept in Herdr's shared state ("git-workbench.projects"), keyed by the project root.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, pickFolder, checking, shared, setShared } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, pickFolder, checking, shared, setShared, props } from "herdr";
 
 const ICON = (name) => "mods/git-workbench/icons/" + name + ".svg";
 const ROW = 26, REPO_ROW = 30, LIMIT = 1000, GROUP_INDENT = 8, RAIL_X = 10;
@@ -711,9 +711,9 @@ export default class GitWorkbench extends View {
     // git reports no line counts for an untracked file: count the added lines of its preview.
     const add = file?.untracked ? this.rows.filter(r => r.kind === "+").length : file?.add ?? 0;
     const staged = this.open.group === "staged";
-    return h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
+    return this.headerRow(t)
       .child(div().id("diff-back").w(20).flex_none().cursor_pointer().text_color(t.muted).on_click((_e, cx) => this.back(cx)).child("←"))
-      .child(div().flex_none().font_semibold().child(commit ? "History" : "Changes"))
+      .child(this.title(div().flex_none()).child(commit ? "History" : "Changes"))
       .child(div().id("diff-path").flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).tooltip(file?.old ? path + "\n" + (file.mark === "C" ? "Copied from " : "Renamed from ") + file.old : path).child(path))
       .child(div().flex_none().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(commit ? commit.slice(0, 7) : staged ? "Staged" : "Unstaged"))
       .when(add > 0, (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi2).child("+" + add)))
@@ -723,6 +723,20 @@ export default class GitWorkbench extends View {
         .when(!staged && !file.conflict && !file.nestedRepo && !file.old, (e) => e.child(this.iconButton("diff-discard", "undo-2", t, (cx) => this.askDiscard(repo, [file], basename(file.path), cx))))
         .when(!staged && !file.conflict, (e) => e.child(this.iconButton("diff-stage", "plus", t, (cx) => this.stage(repo, [file], cx)))));
   }
+
+  // A bare panel (the layout block's props.bare) has no border, corners or background of its own,
+  // so the layout's surface shows through, like the shipped Files and Changes panels.
+  bare() { return props()?.bare === true; }
+
+  // The header row of the list and of the diff: 32 pt without a line beneath it when bare.
+  headerRow(t) {
+    const bare = this.bare();
+    return h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
+      .when(bare, (e) => e.text_size(12.5))
+      .when(!bare, (e) => e.border_b(1).border_color(t.border));
+  }
+
+  title(el) { return this.bare() ? el.font_medium() : el.font_semibold(); }
 
   diffRow({ kind, number, text }, t) {
     if (kind === "@") return div().w_full().px(12).h(20).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text);
@@ -737,7 +751,8 @@ export default class GitWorkbench extends View {
     const foot = (e) => e
       .when(Boolean(this.pending), (e) => e.child(this.discardBar(t)))
       .when(Boolean(this.note), (e) => e.child(div().px(10).py(6).border_t(1).border_color(t.border).text_size(11).text_color(t.ansi1).child(this.note)));
-    const card = v_flex().id("git-workbench").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13);
+    const card = v_flex().id("git-workbench").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+      .when(!this.bare(), (e) => e.rounded(10).bg(t.background).border_1().border_color(t.border));
     // A file click shows its diff in place of the list, like the Files view; back returns to the list.
     if (this.open) return foot(card
       .child(this.diffHeader(t))
@@ -753,13 +768,13 @@ export default class GitWorkbench extends View {
     else for (const repo of this.repos) this.repoRows(repo, out, t);
     const empty = this.error || (this.loading ? "Loading changes…" : this.root ? null : "No folder");
     // The scroll handle keeps the list's position while a diff is shown.
-    const tab = (id, label, view) => div().id(id).flex_none().font_semibold().cursor_pointer().when(this.view !== view, (e) => e.text_color(t.dim).hover((s) => s.text_color(t.foreground)))
+    const tab = (id, label, view) => this.title(div().id(id).flex_none()).cursor_pointer().when(this.view !== view, (e) => e.text_color(t.dim).hover((s) => s.text_color(t.foreground)))
       .on_click((_e, cx) => this.setView(view, cx)).child(label);
     const listId = this.view + "-list";
     const list = v_flex().id(listId).absolute().inset_0().overflow_y_scroll().track_scroll(this.listScroll[this.view]).p(6).children(out.map(r => r.el))
       .when(!out.length || (!this.editing && Boolean(empty)), (e) => e.child(div().p(8).text_color(t.dim).child(empty || "No repositories")));
     return foot(card
-      .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
+      .child(this.headerRow(t)
         // Two views of the same repos: their changes, and their commits.
         .child(tab("view-changes", "Changes", "changes")).child(tab("view-history", "History", "history"))
         .when(this.view === "changes", (e) => e.child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(files.length + " files · " + this.repos.length + (this.repos.length === 1 ? " repo" : " repos"))))
