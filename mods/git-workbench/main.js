@@ -125,6 +125,9 @@ const isCommit = (sel) => Boolean(sel?.group.startsWith("commit:"));
 
 // A file's paths for an action: a rename moves both its old and its new path.
 const withOld = (files) => files.flatMap(f => f.old ? [f.old, f.path] : [f.path]);
+// A branch without an upstream can be published: it needs a commit, a name, and a remote (origin first, like VS Code's default).
+const canPublish = (repo) => repo.hasHead && !repo.detached && repo.remotes.length > 0;
+const publishRemote = (repo) => repo.remotes.includes("origin") ? "origin" : repo.remotes[0];
 
 function buildTree(files) {
   const root = { dirs: new Map(), files: [] };
@@ -252,10 +255,10 @@ export default class GitWorkbench extends View {
     // The name is the repo's folder; the hint is where it is, each parent folder by its first letter
     // (p/w for packages/web), ".." kept. The project root has no hint.
     const name = basename(path), hint = rel.split("/").slice(0, -1).map(p => p === ".." ? p : [...p][0]).join("/");
-    const repo = { path, rel, name, hint, branch: "", staged: [], changes: [], error: null, hasHead: true, limited: false, ahead: null, behind: null, upstream: null };
+    const repo = { path, rel, name, hint, branch: "", staged: [], changes: [], error: null, hasHead: true, limited: false, ahead: null, behind: null, upstream: null, remotes: [] };
     try {
       const git = (args) => exec("git", [...READ, ...args], { cwd: path, on });
-      const [status, head, branch, cached, worktree, sync, upstream] = await Promise.all([
+      const [status, head, branch, cached, worktree, sync, upstream, remotes] = await Promise.all([
         git(["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
         git(["rev-parse", "--verify", "-q", "HEAD"]),
         git(["branch", "--show-current"]),
@@ -264,12 +267,14 @@ export default class GitWorkbench extends View {
         // Commits behind and ahead of the upstream branch, as of the last fetch. Fails without an upstream.
         git(["rev-list", "--left-right", "--count", "@{upstream}...HEAD"]),
         git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
+        git(["remote"]),
       ]);
       if (status.code !== 0) throw new Error(status.stderr.trim() || "git status failed");
       repo.hasHead = head.code === 0;
-      repo.branch = branch.stdout.trim() || "detached";
+      repo.branch = branch.stdout.trim() || "detached"; repo.detached = !branch.stdout.trim();
       if (sync.code === 0) { const [behind, ahead] = sync.stdout.trim().split(/\s+/).map(Number); repo.behind = behind; repo.ahead = ahead; }
       if (upstream.code === 0) repo.upstream = upstream.stdout.trim();
+      if (remotes.code === 0) repo.remotes = remotes.stdout.split("\n").filter(Boolean);
       const stagedStats = {}, worktreeStats = {};
       if (cached.code === 0) parseNumstat(cached.stdout, stagedStats);
       if (worktree.code === 0) parseNumstat(worktree.stdout, worktreeStats);
@@ -417,18 +422,28 @@ export default class GitWorkbench extends View {
     cx.notify();
   }
 
-  // Like VS Code's sync button: pull when behind, then push when ahead. Git's own settings apply
-  // (merge or rebase on pull). No prompts: there is no terminal to answer them.
+  // Like VS Code's sync: always pull (the counts can be old, and git pull fetches), then push to the
+  // upstream branch when ahead, by name, so a branch that tracks another name (feature -> origin/main)
+  // pushes too. A branch without an upstream is published: pushed to origin (or the only remote) and
+  // set to track it. Git's own settings apply (merge, rebase or ff-only on pull). A failed pull stops
+  // before the push. No prompts: there is no terminal to answer them.
   sync(repo, cx) {
     if (this.busy) return;
     this.busy = true; this.syncing = repo.path; this.note = null;
-    const steps = [repo.behind > 0 ? "pull" : null, repo.ahead > 0 ? "push" : null].filter(Boolean);
     cx.notify();
     cx.spawn(async (cx) => {
+      const git = async (args) => {
+        const r = await exec("env", ["GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "git", ...args], { cwd: repo.path, on: this.on, timeout: 120000 });
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
+        return r.stdout.trim();
+      };
       try {
-        for (const step of steps) {
-          const r = await exec("env", ["GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "git", step], { cwd: repo.path, on: this.on, timeout: 120000 });
-          if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
+        if (!repo.upstream) await git(["push", "-u", publishRemote(repo), "HEAD"]);
+        else {
+          const head = await git(["symbolic-ref", "-q", "HEAD"]);
+          const [remote, ref] = (await git(["for-each-ref", "--format=%(upstream:remotename)%00%(upstream:remoteref)", head])).split("\0");
+          await git(["pull"]);
+          if (Number(await git(["rev-list", "--count", "@{upstream}..HEAD"])) > 0) await git(["push", remote, head + ":" + ref]);
         }
       } catch (e) { this.note = repo.name + ": " + String(e?.message ?? e); }
       finally { this.busy = false; this.syncing = null; this.refresh(cx); cx.notify(); }
@@ -601,7 +616,7 @@ export default class GitWorkbench extends View {
         .when(Boolean(repo.hint), (e) => e.tooltip(repo.rel)))
       .child(svg(ICON("git-branch")).size(12).flex_none().text_color(t.dim))
       .child(div().flex_none().max_w(140).truncate().text_size(11).text_color(t.dim).child(repo.branch))
-      .when(repo.ahead > 0 || repo.behind > 0, (e) => e.child(this.syncButton(repo, key, t)))
+      .when(Boolean(repo.upstream) || canPublish(repo), (e) => e.child(this.syncButton(repo, key, t)))
       .child(div().px(5).rounded(8).bg(t.background).text_size(10).text_color(t.muted).child(String(count))) });
     if (!open) return;
     if (repo.error) { out.push({ h: ROW, el: div().px(12).h(ROW).flex_none().truncate().text_size(11).text_color(t.ansi1).child(repo.error) }); return; }
@@ -656,19 +671,22 @@ export default class GitWorkbench extends View {
     if (entry.limited) line("Showing the first 1,000 files");
   }
 
-  // Commits to pull and to push, in the same style as the Spaces sidebar: only counts above zero, outgoing first.
-  // Like VS Code, a click syncs (pull, push, or both), and the icon turns while it works.
+  // Like VS Code's status bar: with an upstream, a sync icon and the commits to pull and to push, in the
+  // same style as the Spaces sidebar (only counts above zero, outgoing first). A click syncs, and the icon
+  // turns while it works. Without an upstream, a cloud icon publishes the branch.
   syncButton(repo, key, t) {
-    const syncing = this.syncing === repo.path, can = !this.busy;
-    const commits = (n) => n + (n === 1 ? " commit" : " commits"), upstream = repo.upstream || "upstream";
-    const tip = syncing ? "Synchronizing with " + upstream + "…"
+    const syncing = this.syncing === repo.path, can = !this.busy, publish = !repo.upstream;
+    const commits = (n) => n + (n === 1 ? " commit" : " commits"), upstream = repo.upstream;
+    const tip = publish ? (syncing ? "Publishing " + repo.branch + " to " + publishRemote(repo) + "…" : "Publish " + repo.branch + " to " + publishRemote(repo))
+      : syncing ? "Synchronizing with " + upstream + "…"
       : repo.behind > 0 && repo.ahead > 0 ? "Pull " + commits(repo.behind) + " and push " + commits(repo.ahead) + " with " + upstream
       : repo.behind > 0 ? "Pull " + commits(repo.behind) + " from " + upstream
-      : "Push " + commits(repo.ahead) + " to " + upstream;
+      : repo.ahead > 0 ? "Push " + commits(repo.ahead) + " to " + upstream
+      : "Synchronize with " + upstream;
     return h_flex().id("sync-" + key).flex_none().h(20).px(4).gap(4).items_center().rounded(4).tooltip(tip)
       .when(can, (e) => e.cursor_pointer().hover((s) => s.bg(t.background)))
       .on_click((_e, cx) => { cx.stop_propagation(); if (can) this.sync(repo, cx); })
-      .child(svg(ICON("refresh-cw")).size(12).flex_none().text_color(t.dim).when(syncing, (e) => e.spin(1000)))
+      .child(svg(ICON(publish && !syncing ? "cloud-upload" : "refresh-cw")).size(12).flex_none().text_color(t.dim).when(syncing, (e) => e.spin(1000)))
       .when(repo.ahead > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child("↑" + repo.ahead)))
       .when(repo.behind > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child("↓" + repo.behind)));
   }

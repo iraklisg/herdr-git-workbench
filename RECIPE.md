@@ -36,12 +36,15 @@ no bottom border, and their titles and view tabs are medium, not semibold.
     first letter (`p/w` for `packages/web/<name>`, `..` kept),
     empty for the project root; it fills the free space. Then a 12px
     git-branch icon and the branch (11px, `dim`, at most 140px, truncated);
-    when ahead or behind, a sync button (radius 4px): a 12px Lucide
+    when the branch has an upstream, a sync button (radius 4px): a 12px Lucide
     refresh-cw icon, then `↑N` (`ansi2`) and `↓N` (`ansi1`) at 11px, each only
-    when above zero. Like VS Code, a click syncs: pull when behind, then
-    push when ahead; the icon spins (`spin(1000)`) while it works. Tooltip:
-    "Pull N commits from origin/main", "Push N commits to origin/main", or
-    "Pull N commits and push M commits with origin/main";
+    when above zero. Like VS Code, a click syncs: pull, then push when ahead;
+    the icon spins (`spin(1000)`) while it works. Tooltip:
+    "Pull N commits from origin/main", "Push N commits to origin/main",
+    "Pull N commits and push M commits with origin/main", or
+    "Synchronize with origin/main". When the branch has no upstream but the
+    repo has a remote, the button shows a Lucide cloud-upload icon instead
+    and publishes the branch (tooltip "Publish feature to origin");
     a count badge (10px, `muted`, `background` fill, radius 8px).
     When space is short the hint gives way first, then the name.
   - "No changes" (12px, `dim`, 8px indent) when the repo has none.
@@ -138,7 +141,7 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
 
 - One mod, `mods/git-workbench/`: `main.js`, `mod.json`
   (`{"place": "right", "size": 368}`), `icons/` (Lucide: book-marked,
-  chevron-down, chevron-right, folder, git-branch, layers, minus, plus, refresh-cw, undo-2, x).
+  chevron-down, chevron-right, cloud-upload, folder, git-branch, layers, minus, plus, refresh-cw, undo-2, x).
 - gpui-kit: `View`, `div`, `svg`; gpui-base: `v_flex`, `h_flex`,
   `Scrollbar`, `v_virtual_list`. Element events: `on_click`, `on_hover`,
   `tooltip`, `track_scroll` with gpui-base's `ScrollHandle`.
@@ -185,11 +188,17 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
 - In `init`, return early when `checking()` is true: `herdr-app check`
   must not run git.
 - The ↑/↓ counts are as of the last fetch. The mod does not fetch.
-- Sync runs `env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes" git pull`,
-  then `git push` the same way (2-minute timeout each): there is no terminal
+- Sync runs `env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes" git pull`
+  every time (the counts can be old, and the pull fetches). Then, if
+  `rev-list --count @{upstream}..HEAD` is above zero, it runs
+  `git push <remote> <refs/heads/branch>:<upstream ref>` the same way, with the
+  remote and ref from `for-each-ref --format=%(upstream:remotename)%00%(upstream:remoteref)`.
+  Like VS Code, the push names the upstream branch, so `feature` that tracks
+  `origin/main` pushes too. Publish runs `git push -u <remote> HEAD`, to
+  `origin`, else the first remote. Each step has a 2-minute timeout. There is no terminal
   for a password prompt, so a remote that needs one fails with git's message
-  in the note bar. Git's own settings (merge, rebase, ff-only, push.default)
-  apply. A failed pull stops before the push.
+  in the note bar. Git's own pull settings (merge, rebase, ff-only) apply.
+  A failed pull stops before the push.
 - "Add folder…" uses `pickFolder`, which works only on this computer. For a
   remote space, the button is hidden.
 - Paths are handled as `/`-separated, so it is built for Linux and macOS.
@@ -217,7 +226,11 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
   under "Staged".
 - A repo whose branch is behind its upstream shows `↓N` in `ansi1`; a
   click on it pulls, and the count goes away. A repo that is ahead shows
-  `↑N` in `ansi2`; a click pushes. The icon spins while it works.
+  `↑N` in `ansi2`; a click pushes, also when the remote got new commits
+  since the last fetch (with merge or rebase pulls). A branch that tracks a
+  branch of another name pushes to it. A new branch shows the cloud icon; a
+  click publishes it, and the sync button takes its place. The icon spins
+  while it works.
 - At zoom 1.1, the card's bottom border is visible in both views.
 - History shows the branch's commits with refs and ages; a repo that is
   ahead and behind shows the incoming commits first and its unpushed commits
