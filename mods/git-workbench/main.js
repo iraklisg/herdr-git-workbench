@@ -768,7 +768,10 @@ export default class GitWorkbench extends View {
     const t = theme();
     const foot = (e) => e
       .when(Boolean(this.pending), (e) => e.child(this.discardBar(t)))
-      .when(Boolean(this.note), (e) => e.child(div().px(10).py(6).border_t(1).border_color(t.border).text_size(11).text_color(t.ansi1).child(this.note)));
+      // The note stays until the next action or until the user closes it.
+      .when(Boolean(this.note), (e) => e.child(h_flex().items_start().gap(6).pl(10).pr(4).py(4).border_t(1).border_color(t.border)
+        .child(div().flex_1().min_w(0).py(2).text_size(11).text_color(t.ansi1).child(this.note))
+        .child(this.iconButton("close-note", "x", t, (cx) => { this.note = null; cx.notify(); }))));
     const card = v_flex().id("git-workbench").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!this.bare(), (e) => e.rounded(10).bg(t.background).border_1().border_color(t.border));
     // A file click shows its diff in place of the list, like the Files view; back returns to the list.
