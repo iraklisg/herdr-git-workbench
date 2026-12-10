@@ -130,6 +130,12 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
   and that it cannot be undone, with Cancel and a red Discard. Conflicts and
   nested repos are left out, and the button does not show when nothing is left.
 - **Hover** on the path hint shows the full path from the project root.
+- **Right-click** opens a small menu at the pointer (a Herdr `popup` overlay,
+  200px wide, 30px rows with a Lucide copy icon). Its click puts the text on the
+  clipboard. Esc or a click beside it closes it. On a file row (Changes, or a
+  commit's files): "Copy Name" and "Copy Relative Path" (relative to the
+  repository root, like git). On a commit row: "Copy Commit SHA" (the short
+  SHA). On a repo band: "Copy Branch Name" (no menu on a detached HEAD).
 - **Diffs:** staged files show `git diff --cached`, unstaged ones `git diff`,
   both with `--literal-pathspecs`. A conflicted file shows git's combined diff:
   `@@@` hunks with one marker column per parent. A line is red when any column
@@ -141,13 +147,17 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
 
 - One mod, `mods/git-workbench/`: `main.js`, `mod.json`
   (`{"place": "right", "size": 368}`), `icons/` (Lucide: book-marked,
-  chevron-down, chevron-right, cloud-upload, folder, git-branch, layers, minus, plus, refresh-cw, undo-2, x).
+  chevron-down, chevron-right, cloud-upload, copy, folder, git-branch, layers, minus, plus, refresh-cw, undo-2, x).
 - gpui-kit: `View`, `div`, `svg`; gpui-base: `v_flex`, `h_flex`,
   `Scrollbar`, `v_virtual_list`. Element events: `on_click`, `on_hover`,
-  `tooltip`, `track_scroll` with gpui-base's `ScrollHandle`.
+  `tooltip`, `track_scroll` with gpui-base's `ScrollHandle`,
+  `on_mouse_down("right")`, `cx.write_to_clipboard`.
 - herdr: `spaces`, `panes`, `focused`, `exec`, `readTextFile`,
   `watchFolder`, `theme`, `settings`, `pickFolder`, `checking`,
-  `shared`, `setShared`.
+  `shared`, `setShared`, `props`, `openOverlay`, `closeOverlay`.
+- The right-click menu is the same mod, opened as a popup with
+  `props { role: "menu", items: [{ label, copy }] }`. With that role, `init`
+  does nothing and `render` draws only the menu.
 - Shared state keys: `git-workbench.projects` (`{ "<machine:>/abs/root":
   ["relative/repo", "../other"] }`).
 - Programs: `git` only. Reads use

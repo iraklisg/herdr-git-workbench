@@ -3,7 +3,7 @@
 // The repo list for a project is kept in Herdr's shared state ("git-workbench.projects"), keyed by the project root.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, pickFolder, checking, shared, setShared, props } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, pickFolder, checking, shared, setShared, props, openOverlay, closeOverlay } from "herdr";
 
 const ICON = (name) => "mods/git-workbench/icons/" + name + ".svg";
 const ROW = 26, REPO_ROW = 30, LIMIT = 1000, GROUP_INDENT = 8, RAIL_X = 10;
@@ -148,8 +148,29 @@ function filesUnder(node, out = []) {
   return out;
 }
 
+// A right-click menu: a popup at the pointer that shows this mod with props { role: "menu", items }.
+// Each item is { label, copy }: a click puts copy on the clipboard. Herdr closes it on Esc or a click beside it.
+const MENU_ROW = 30;
+function withMenu(el, items) {
+  if (!items.length) return el;
+  return el.on_mouse_down("right", (_e, cx) => {
+    cx.stop_propagation();
+    openOverlay({ mod: "git-workbench", kind: "popup", width: 200, height: items.length * MENU_ROW + 10, props: { role: "menu", items } });
+  });
+}
+function menuView() {
+  const t = theme(), { items = [], overlay } = props() ?? {};
+  return v_flex().id("copy-menu").w_full().min_h(0).p(5).bg(t.popover).text_size(12.8).text_color(t.foreground)
+    .children(items.map((it, i) => h_flex().id("mi-" + i).h(MENU_ROW).px(8).gap(9).rounded(7).items_center().cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { cx.write_to_clipboard(it.copy); closeOverlay(overlay); })
+      .child(svg(ICON("copy")).size(14).flex_none().text_color(t.muted))
+      .child(div().flex_1().min_w(0).truncate().child(it.label))));
+}
+
 export default class GitWorkbench extends View {
   init(_props, cx) {
+    if (props()?.role === "menu") { this.menu = true; return; }
     this.repos = []; this.rows = []; this.diffWidth = 0;
     this.collapsed = new Set();
     this.open = null; this.selected = null; this.editing = false;
@@ -582,7 +603,9 @@ export default class GitWorkbench extends View {
     }
     for (const f of [...node.files].sort((a, b) => a.path.localeCompare(b.path))) {
       const sel = { repo: repo.path, group, path: f.path }, id = "row-f:" + repo.path + ":" + group + ":" + f.path;
-      out.push({ h: ROW, el: this.hoverable(this.groupLine(id, depth, t, rail).gap(6).when(this.isSame(this.selected, sel), (e) => e.bg(t.selected)).on_click((_e, cx) => this.pick(sel, cx))
+      // Paths are relative to the repository root, as git and VS Code's multi-root "Copy Relative Path" give them.
+      const menu = [{ label: "Copy Name", copy: basename(f.path) }, { label: "Copy Relative Path", copy: f.path }];
+      out.push({ h: ROW, el: this.hoverable(withMenu(this.groupLine(id, depth, t, rail), menu).gap(6).when(this.isSame(this.selected, sel), (e) => e.bg(t.selected)).on_click((_e, cx) => this.pick(sel, cx))
         .child(div().w(12).flex_none())
         .child(div().id("name-" + id).flex_1().min_w(0).truncate().when(f.mark === "D", (e) => e.text_color(t.dim)).child(basename(f.path) + (f.nestedRepo ? "/" : ""))
           .when(Boolean(f.old), (e) => e.tooltip((f.mark === "C" ? "Copied from " : "Renamed from ") + f.old)))
@@ -607,7 +630,9 @@ export default class GitWorkbench extends View {
     const key = "r:" + repo.path, open = !this.collapsed.has(key), count = repo.staged.length + repo.changes.length;
     // A gap, then the repo as a band, so each repo reads as its own section.
     if (out.length) out.push({ h: 6, el: div().h(6).flex_none() });
-    out.push({ h: REPO_ROW, el: h_flex().id("row-" + key).h(REPO_ROW).flex_none().px(6).gap(6).items_center().rounded(6).bg(t.raised).cursor_pointer()
+    // A detached HEAD has no branch name to copy.
+    const menu = repo.branch && !repo.detached ? [{ label: "Copy Branch Name", copy: repo.branch }] : [];
+    out.push({ h: REPO_ROW, el: withMenu(h_flex().id("row-" + key), menu).h(REPO_ROW).flex_none().px(6).gap(6).items_center().rounded(6).bg(t.raised).cursor_pointer()
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.toggle(key, cx))
       .child(svg(ICON("book-marked")).size(14).flex_none().text_color(t.muted))
       // When space is short, the hint gives way first, then the name; the branch keeps up to 140px.
@@ -653,7 +678,7 @@ export default class GitWorkbench extends View {
     const refs = c.refs.map(r => ({ head: r.startsWith("HEAD -> "), name: r.replace(/^HEAD -> /, "").replace(/^tag: /, "") }));
     const badge = (r) => div().flex_none().max_w(110).truncate().px(5).rounded(8).text_size(10)
       .when(r.head, (e) => e.bg(t.accent).text_color(t.accent_foreground)).when(!r.head, (e) => e.bg(t.raised).text_color(t.muted)).child(r.name);
-    out.push({ h: ROW, el: h_flex().id("row-" + key).h(ROW).flex_none().pr(6).gap(6).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+    out.push({ h: ROW, el: withMenu(h_flex().id("row-" + key), [{ label: "Copy Commit SHA", copy: c.short }]).h(ROW).flex_none().pr(6).gap(6).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
       .tooltip(c.short + " · " + c.author + " · " + when(c.at) + (c.parents.length > 1 ? " · merge" : "") + "\n" + c.subject + (c.refs.length ? "\n" + c.refs.join(", ") : ""))
       .on_click((_e, cx) => this.toggleCommit(repo, c, cx))
       .child(this.railCell(color, first, last && !open, c.parents.length > 1, t))
@@ -764,6 +789,7 @@ export default class GitWorkbench extends View {
   }
 
   render(cx) {
+    if (this.menu) return menuView();
     if (!checking() && locationKey() !== this.locKey) this.refresh(cx);
     const t = theme();
     const foot = (e) => e
