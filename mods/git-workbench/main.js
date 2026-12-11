@@ -2,7 +2,7 @@
 // Derived from the "changes" mod shipped with Herdr (Apache-2.0); modified.
 // The repo list for a project is kept in Herdr's shared state ("git-workbench.projects"), keyed by the project root.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Scrollbar, v_virtual_list, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, Scrollbar, v_virtual_list, ScrollHandle, InputState, Input } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, pickFolder, checking, shared, setShared, props, openOverlay, closeOverlay } from "herdr";
 
 const ICON = (name) => "mods/git-workbench/icons/" + name + ".svg";
@@ -168,9 +168,130 @@ function menuView() {
       .child(div().flex_1().min_w(0).truncate().child(it.label))));
 }
 
+// Switch branch, like VS Code's "Checkout to…": a popup from a repo band's branch, with props
+// { role: "branches", repo, on, name }. Type to filter, ↑/↓ and Enter to pick, Esc to close.
+// It runs git switch itself, then bumps SWITCHED so the panel refreshes at once (remote machines have no folder watch).
+const SWITCHED = "git-workbench.switched", PICK_ROW = 28;
+const REF_FORMAT = "--format=%(HEAD)%1f%(refname)%1f%(refname:short)%1f%(objectname:short)";
+class BranchPicker {
+  constructor(cx) {
+    const { repo, on, name } = props() ?? {};
+    this.repo = repo; this.on = on ?? null; this.name = name ?? basename(repo ?? "");
+    this.refs = null; this.error = null; this.working = null; this.creating = false; this.at = 0;
+    this.input = InputState.new({ placeholder: "Select a branch to switch to" });
+    this.input.on("change", (_e, cx) => {
+      if (!this.creating) this.at = this.input.value().trim() && this.pickable().length > 1 ? 1 : 0;
+      this.error = null; cx.notify();
+    });
+    this.input.on("submit", (_e, cx) => this.creating ? this.create(cx) : this.choose(this.pickable()[this.at], cx));
+    this.handle = cx.focus_handle(); this.scroll = ScrollHandle.new();
+    this.input.focus();
+    cx.timer.after(600, () => this.input.focus());
+    cx.spawn(async (cx) => {
+      try {
+        // Newest commit first, as VS Code sorts them by default. A remote's HEAD pointer is not a branch.
+        const r = await exec("git", [...READ, "for-each-ref", "--sort=-committerdate", REF_FORMAT, "refs/heads", "refs/remotes"], { cwd: this.repo, on: this.on });
+        if (r.code !== 0) throw new Error(r.stderr.trim() || "git for-each-ref failed");
+        this.refs = r.stdout.split("\n").filter(Boolean).map((line) => {
+          const [head, ref, short, sha] = line.split("\x1f");
+          return { kind: ref.startsWith("refs/heads/") ? "local" : "remote", ref, name: short, sha, current: head === "*" };
+        }).filter(r => !(r.kind === "remote" && r.ref.endsWith("/HEAD")));
+      } catch (e) { this.refs = []; this.error = String(e?.message ?? e); }
+      cx.notify();
+    });
+  }
+
+  // "Create new branch…" first, then the branches, then the remote branches, with their headings.
+  rows() {
+    const f = this.input.value().trim().toLowerCase(), match = (r) => !f || r.name.toLowerCase().includes(f);
+    const local = (this.refs ?? []).filter(r => r.kind === "local" && match(r)), remote = (this.refs ?? []).filter(r => r.kind === "remote" && match(r));
+    return [
+      { kind: "create" },
+      ...(local.length ? [{ kind: "head", label: "Branches" }, ...local] : []),
+      ...(remote.length ? [{ kind: "head", label: "Remote branches" }, ...remote] : []),
+    ];
+  }
+  pickable() { return this.rows().filter(r => r.kind !== "head"); }
+
+  close() { closeOverlay(props().overlay); }
+
+  // A remote branch gets a local branch of the same name that tracks it, as in VS Code.
+  // When that local branch exists already, the switch goes to it.
+  choose(r, cx) {
+    if (!r || this.working) return;
+    if (r.kind === "create") { this.creating = true; this.error = null; this.input.focus(); cx.notify(); return; }
+    const local = r.kind === "remote" ? this.refs.find(l => l.kind === "local" && l.name === r.name.slice(r.name.indexOf("/") + 1)) : r;
+    if (local?.current) return this.close();
+    this.run(local ? ["switch", local.name] : ["switch", "--track", r.name], "Switching to " + (local ?? r).name + "…", cx);
+  }
+
+  create(cx) {
+    const name = this.input.value().trim();
+    if (!name || this.working) return;
+    if (name.startsWith("-")) { this.error = "A branch name cannot start with \"-\""; cx.notify(); return; }
+    this.run(["switch", "-c", name], "Creating " + name + "…", cx);
+  }
+
+  run(args, label, cx) {
+    this.working = label; this.error = null; cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("git", args, { cwd: this.repo, on: this.on });
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
+        setShared(SWITCHED, Date.now());
+        return this.close();
+      } catch (e) { this.error = String(e?.message ?? e); }
+      this.working = null; cx.notify();
+    });
+  }
+
+  render(_cx) {
+    const t = theme(), rows = this.rows(), pickable = rows.filter(r => r.kind !== "head");
+    const sel = pickable[Math.min(this.at, pickable.length - 1)], typed = this.input.value().trim();
+    const row = (r, i) => r.kind === "head"
+      ? div().h(24).flex_none().px(8).pt(6).text_size(10.5).text_color(t.dim).child(r.label)
+      : h_flex().id("br-" + i).h(PICK_ROW).flex_none().px(8).gap(8).items_center().rounded(6).cursor_pointer()
+        .when(r === sel, (e) => e.bg(t.hover)).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => this.choose(r, cx))
+        .child(svg(ICON(r.kind === "create" ? "plus" : "git-branch")).size(13).flex_none().text_color(t.muted))
+        .child(div().flex_1().min_w(0).truncate().when(Boolean(r.current), (e) => e.font_semibold())
+          .child(r.kind === "create" ? (typed ? "Create new branch \"" + typed + "\"…" : "Create new branch…") : r.name))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(r.current ? "current" : r.sha ?? ""));
+    return v_flex().id("branch-picker").track_focus(this.handle).size_full().min_h(0).p(8).gap(6).bg(t.popover).text_size(12.8).text_color(t.foreground)
+      .on_key_down((e, cx) => {
+        const n = pickable.length;
+        if (e.key === "escape") return this.close();
+        if (this.creating || !n) return;
+        if (e.key === "down") this.at = (Math.min(this.at, n - 1) + 1) % n;
+        else if (e.key === "up") this.at = (Math.min(this.at, n - 1) + n - 1) % n;
+        else return;
+        cx.stop_propagation();
+        this.scroll.scroll_to_item(rows.indexOf(pickable[this.at]));
+        cx.notify();
+      })
+      .child(h_flex().h(22).flex_none().px(4).gap(6).items_center()
+        .when(this.creating, (e) => e.child(div().id("br-back").w(16).flex_none().cursor_pointer().text_color(t.muted)
+          .on_click((_e, cx) => { this.creating = false; this.error = null; this.input.focus(); cx.notify(); }).child("←")))
+        .child(div().flex_1().min_w(0).truncate().font_semibold().child(this.creating ? "New branch name" : "Switch branch"))
+        .child(div().flex_none().max_w(120).truncate().text_size(11).text_color(t.dim).child(this.name)))
+      .child(h_flex().h(32).flex_none().px(8).items_center().rounded(7).border_1().border_color(t.accent).bg(t.background)
+        .child(Input.new(this.input).flex_1().h_full().text_size(12.8).text_color(t.foreground)))
+      .when(Boolean(this.error), (e) => e.child(div().px(4).text_size(11).text_color(t.ansi1).child(this.error)))
+      .when(Boolean(this.working), (e) => e.child(div().px(4).text_size(11).text_color(t.dim).child(this.working)))
+      .when(this.creating && !this.working, (e) => e.child(div().px(4).text_size(11).text_color(t.dim).child("Enter creates the branch from HEAD and switches to it")))
+      .when(!this.creating, (e) => e.child(v_flex().id("br-list").flex_1().min_h(0).overflow_y_scroll().track_scroll(this.scroll)
+        .children(rows.map(row))
+        .when(this.refs === null, (e) => e.child(div().px(8).py(6).text_size(11).text_color(t.dim).child("Loading branches…")))));
+  }
+
+  release() { this.input.release(); this.scroll.release(); }
+}
+
 export default class GitWorkbench extends View {
   init(_props, cx) {
     if (props()?.role === "menu") { this.menu = true; return; }
+    if (props()?.role === "branches") { this.picker = new BranchPicker(cx); return; }
+    this.switched = shared(SWITCHED);
     this.repos = []; this.rows = []; this.diffWidth = 0;
     this.collapsed = new Set();
     this.open = null; this.selected = null; this.editing = false;
@@ -497,6 +618,10 @@ export default class GitWorkbench extends View {
     this.act(repo, [repo.hasHead ? ["restore", "--staged", "--", ...paths] : ["rm", "--cached", "-f", "-q", "-r", "--", ...paths]], cx);
   }
 
+  pickBranch(repo) {
+    openOverlay({ mod: "git-workbench", kind: "popup", width: 320, height: 360, props: { role: "branches", repo: repo.path, on: this.on, name: repo.name } });
+  }
+
   // Repo list editing
   editRepos(cx) {
     this.editing = !this.editing;
@@ -639,8 +764,12 @@ export default class GitWorkbench extends View {
       .child(div().min_w(0).truncate().font_semibold().child(repo.name))
       .child(div().id("hint-" + key).flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(repo.hint)
         .when(Boolean(repo.hint), (e) => e.tooltip(repo.rel)))
-      .child(svg(ICON("git-branch")).size(12).flex_none().text_color(t.dim))
-      .child(div().flex_none().max_w(140).truncate().text_size(11).text_color(t.dim).child(repo.branch))
+      // Like VS Code's branch in the status bar: a click opens the branch switcher.
+      .child(h_flex().id("branch-" + key).flex_none().h(20).px(4).gap(4).items_center().rounded(4)
+        .when(!repo.error, (e) => e.cursor_pointer().hover((s) => s.bg(t.background)).tooltip("Switch branch")
+          .on_click((_e, cx) => { cx.stop_propagation(); this.pickBranch(repo); }))
+        .child(svg(ICON("git-branch")).size(12).flex_none().text_color(t.dim))
+        .child(div().max_w(140).truncate().text_size(11).text_color(t.dim).child(repo.branch)))
       .when(Boolean(repo.upstream) || canPublish(repo), (e) => e.child(this.syncButton(repo, key, t)))
       .child(div().px(5).rounded(8).bg(t.background).text_size(10).text_color(t.muted).child(String(count))) });
     if (!open) return;
@@ -790,6 +919,10 @@ export default class GitWorkbench extends View {
 
   render(cx) {
     if (this.menu) return menuView();
+    if (this.picker) return this.picker.render(cx);
+    // A branch switch in the popup: refresh now, not at the next timer tick.
+    const switched = shared(SWITCHED);
+    if (switched !== this.switched) { this.switched = switched; if (!checking()) this.refresh(cx); }
     if (!checking() && locationKey() !== this.locKey) this.refresh(cx);
     const t = theme();
     const foot = (e) => e
@@ -833,5 +966,5 @@ export default class GitWorkbench extends View {
       .child(div().relative().flex_1().min_h(0).child(list).child(Scrollbar.vertical(listId).absolute().inset_0())));
   }
 
-  close() { for (const h of Object.values(this.listScroll ?? {})) h.release(); }
+  close() { this.picker?.release(); for (const h of Object.values(this.listScroll ?? {})) h.release(); }
 }

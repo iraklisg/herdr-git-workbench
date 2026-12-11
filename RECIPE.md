@@ -35,7 +35,9 @@ no bottom border, and their titles and view tabs are medium, not semibold.
     hint (11px, `dim`): the parent folders from the project root, each by its
     first letter (`p/w` for `packages/web/<name>`, `..` kept),
     empty for the project root; it fills the free space. Then a 12px
-    git-branch icon and the branch (11px, `dim`, at most 140px, truncated);
+    git-branch icon and the branch (11px, `dim`, at most 140px, truncated), as
+    one button (radius 4px, 4px padding, `background` on hover, tooltip
+    "Switch branch") that opens the branch switcher;
     when the branch has an upstream, a sync button (radius 4px): a 12px Lucide
     refresh-cw icon, then `↑N` (`ansi2`) and `↓N` (`ansi1`) at 11px, each only
     when above zero. Like VS Code, a click syncs: pull, then push when ahead;
@@ -80,6 +82,30 @@ branch's last 50 commits, newest first, with "Load more commits" (+50).
   as Changes (marks, counts, renames), with the commit's line running through
   the indent. The files are its changes against its first parent (the empty
   tree for a first commit), loaded once and kept. No actions on past commits.
+
+**Branch switcher**, like VS Code's "Checkout to…": a popup at the pointer,
+320 × 360px, `popover` fill, 8px padding, 6px gaps.
+
+- A title row: "Switch branch" (semibold), and the repo name (11px, `dim`).
+- A 32px text box (radius 7px, 1px `accent` border, `background` fill),
+  with the keyboard, placeholder "Select a branch to switch to". Typing
+  filters the branches by name (case-insensitive). ↑/↓ move, Enter picks,
+  Esc closes.
+- The list, 28px rows (radius 6px, `hover` fill on the chosen row): a 13px
+  icon, the name (truncated), and the short hash (11px, `dim`):
+  - "Create new branch…" (Lucide plus), or `Create new branch "text"…`
+    while you type. Enter shows "New branch name" (← goes back), with the
+    typed text as the name; Enter then runs `git switch -c <name>`.
+  - "Branches" (10.5px, `dim` heading): the local branches, newest commit
+    first. The checked-out one is semibold, with "current" in place of its
+    hash; picking it only closes the popup.
+  - "Remote branches": `origin/feature` runs `git switch --track`, which
+    makes a local `feature` that tracks it. When a local `feature` exists,
+    the switch goes to it. Remote `HEAD` pointers are left out.
+- While git runs, "Switching to feature…" (11px, `dim`). When git refuses
+  (local changes in the way, a bad name), its message shows in `ansi1` and
+  the popup stays open. On success the popup closes and the panel refreshes
+  at once (shared key `git-workbench.switched`).
 
 **Diff view**, while a file is open:
 
