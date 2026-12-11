@@ -957,7 +957,6 @@ export default class GitWorkbench extends View {
       .child(this.headerRow(t)
         // Two views of the same repos: their changes, and their commits.
         .child(tab("view-changes", "Changes", "changes")).child(tab("view-history", "History", "history"))
-        .when(this.view === "changes", (e) => e.child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(files.length + " files · " + this.repos.length + (this.repos.length === 1 ? " repo" : " repos"))))
         .child(div().flex_1())
         .when(this.view === "changes", (e) => e.child(div().text_size(11).text_color(t.ansi2).child("+" + add)).child(div().text_size(11).text_color(t.ansi1).child("−" + del)))
         .when(Boolean(this.root), (e) => e.child(div().id("edit-repos").size(24).flex().items_center().justify_center().rounded(6).cursor_pointer()

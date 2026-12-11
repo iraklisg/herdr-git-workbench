@@ -24,9 +24,7 @@ no bottom border, and their titles and view tabs are medium, not semibold.
 
 - **Header**, 42px, 14px side padding, 1px bottom border: two view tabs,
   "Changes" and "History", 8px apart (both semibold; the other one `dim`, `foreground`
-  on hover). In Changes:
-  a badge "6 files · 2 repos" (10px, `muted`, 1px border, radius 4px, padding
-  5px × 1px); free space; total `+N` in `ansi2` and `−N` in `ansi1` (11px);
+  on hover); free space; in Changes, total `+N` in `ansi2` and `−N` in `ansi1` (11px);
   a 24px "layers" icon button (radius 6px) that opens the repository editor.
 - **List**, 6px padding, scrolls with a vertical scrollbar. For each repository:
   - A 6px gap before every repository except the first.
@@ -113,7 +111,7 @@ branch's last 50 commits, newest first, with "Load more commits" (+50).
   Files view: a 20px "←" back button (`muted`); "Changes" or "History"
   (semibold); the
   path from the project root (12px, `dim`, right-aligned, truncated, full path
-  as tooltip); a "Staged" or "Unstaged" badge like the files badge (for a
+  as tooltip); a "Staged" or "Unstaged" badge (10px, `muted`, 1px border, radius 4px, padding 5px × 1px; for a
   commit's file, its 7-character hash); `+N`/`−N`; then 20px buttons for
   this file: − on staged; discard and + on unstaged; none for a commit.
 - **Diff**: 20px rows in a virtual list, `settings().font_family` or
