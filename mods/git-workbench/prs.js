@@ -9,8 +9,9 @@ import { exec, notify } from "herdr";
 
 // No prompts, pager, colors or update notes: there is no terminal to show them.
 const GH_ENV = ["GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_PAGER=cat", "NO_COLOR=1", "CLICOLOR=0"];
-const LIST_FIELDS = "number,title,state,isDraft,author,reviewDecision,mergeStateStatus,statusCheckRollup,headRefName,baseRefName,updatedAt,url";
-const DETAIL_FIELDS = LIST_FIELDS + ",body,mergeable,additions,deletions,changedFiles,headRefOid";
+// The body is in the list for the risk line that the github-pr skill writes under "## Risk".
+const LIST_FIELDS = "number,title,state,isDraft,author,reviewDecision,mergeStateStatus,statusCheckRollup,headRefName,baseRefName,updatedAt,url,body";
+const DETAIL_FIELDS = LIST_FIELDS + ",mergeable,additions,deletions,changedFiles,headRefOid";
 const REPO_FIELDS = "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed";
 // Open pull requests are all read (up to 100); merged and closed ones, the latest 30, then 30 more per click.
 const OPEN_LIMIT = 100, CLOSED_STEP = 30;
@@ -22,20 +23,6 @@ const STATE = {
   open: { label: "Open", icon: "git-pull-request", color: (t) => t.ansi2 },
   merged: { label: "Merged", icon: "git-merge", color: (t) => t.ansi5 },
   closed: { label: "Closed", icon: "git-pull-request-closed", color: (t) => t.ansi1 },
-};
-const REVIEW = {
-  APPROVED: ["Approved", (t) => t.ansi2],
-  CHANGES_REQUESTED: ["Changes requested", (t) => t.ansi1],
-  REVIEW_REQUIRED: ["Review required", (t) => t.blocked],
-};
-// GitHub's merge state, for the list badge and the merge card: [badge, line, color, can merge].
-const MERGE_STATE = {
-  CLEAN: ["Ready", "Ready to merge", (t) => t.ansi2, true],
-  HAS_HOOKS: ["Ready", "Ready to merge", (t) => t.ansi2, true],
-  UNSTABLE: ["Checks failing", "Some checks are failing, but it can merge", (t) => t.blocked, true],
-  BLOCKED: ["Blocked", "Blocked: it needs an approval or required checks", (t) => t.ansi1, false],
-  BEHIND: ["Behind", "The branch is behind its base: update it on GitHub first", (t) => t.blocked, false],
-  DIRTY: ["Conflicts", "It has merge conflicts", (t) => t.ansi1, false],
 };
 // [repo setting, gh flag, menu label, button label, confirm text]. Merge commit first: it is the default.
 const METHODS = [
@@ -77,7 +64,79 @@ function checkSummary(rollup) {
   for (const c of rollup ?? []) n[checkState(c)]++;
   return n;
 }
-const checkText = (n) => [n.pass && n.pass + " passed", n.fail && n.fail + " failed", n.pending && n.pending + " pending", n.skip && n.skip + " skipped"].filter(Boolean).join(", ");
+const CHECK_GLYPH = { pass: "✓", fail: "✗", pending: "●", skip: "–" };
+const CHECK_LEVEL = { pass: "green", fail: "red", pending: "amber", skip: "grey" };
+
+// One line per check, for the tooltip and the check list. A commit status's description comes from the
+// status API (statuses: context -> status), as gh pr view does not give it.
+function checkItems(rollup, statuses) {
+  return (rollup ?? []).map((c) => {
+    const status = c.__typename === "StatusContext";
+    const name = status ? c.context : c.workflowName && c.workflowName !== c.name ? c.workflowName + " / " + c.name : c.name;
+    const note = status ? statuses?.get(c.context)?.description ?? "" : c.status === "COMPLETED" ? (c.conclusion ?? "").toLowerCase() : "running";
+    return { name: name || "check", note, state: checkState(c), url: (status ? c.targetUrl : c.detailsUrl) || "" };
+  });
+}
+
+// The colors of a verdict, a check and a risk: red stops, amber asks for a look, green is good.
+const LEVEL_COLOR = { red: (t) => t.ansi1, amber: (t) => t.working, green: (t) => t.ansi2, grey: (t) => t.dim };
+const LEVEL_GLYPH = { red: "✗", amber: "●", green: "✓", grey: "–" };
+const SEVERITY = { red: 3, amber: 2, grey: 1, green: 0 };
+
+// Whether an open pull request is ready to merge, and why not. Each reason is [short, long, level]: the
+// short one is the list's chip. The list gets no merge state from GitHub (it says UNKNOWN until a pull
+// request is read alone), so a conflict shows only in the detail view.
+// devkit (detail only): the devkit review found on the branch, null when there is none, undefined while
+// it is read.
+function verdict(p, detail, devkit) {
+  if (p.state !== "OPEN") return null;
+  if (p.isDraft) return { level: "grey", title: "Draft", reasons: [["Draft", "Mark it ready on GitHub before you merge", "grey"]], can: false };
+  const n = checkSummary(p.statusCheckRollup), ms = p.mergeStateStatus, review = p.reviewDecision, r = [];
+  if (p.mergeable === "CONFLICTING" || ms === "DIRTY") r.push(["Conflicts", "It has merge conflicts", "red"]);
+  if (n.fail) r.push([n.fail + " failed", plural(n.fail, "check") + " failed", "red"]);
+  if (review === "CHANGES_REQUESTED") r.push(["Changes", "A review asks for changes", "red"]);
+  if (ms === "BLOCKED" && review === "REVIEW_REQUIRED") r.push(["Review", "It needs an approved review", "red"]);
+  else if (ms === "BLOCKED" && !r.length) r.push(["Blocked", "Blocked by a rule: it needs an approval or required checks", "red"]);
+  else if (review === "REVIEW_REQUIRED") r.push(["Review", "A review is requested", "amber"]);
+  if (detail && devkit === null && !review) r.push(["Not reviewed", "Not reviewed: no review ran on this branch", "amber"]);
+  if (n.pending) r.push([n.pending + " running", plural(n.pending, "check") + (n.pending === 1 ? " is" : " are") + " running", "amber"]);
+  if (!n.total) r.push(["Not verified", "Not verified: no checks ran on this commit", "amber"]);
+  if (ms === "BEHIND") r.push(["Behind", "The branch is behind its base: update it on GitHub first", "amber"]);
+  if (detail && (!ms || ms === "UNKNOWN")) r.push(["Checking", "GitHub is still checking if it can merge: refresh in a moment", "amber"]);
+  r.sort((a, b) => SEVERITY[b[2]] - SEVERITY[a[2]]);
+  const can = ["CLEAN", "HAS_HOOKS", "UNSTABLE"].includes(ms) && p.mergeable !== "CONFLICTING";
+  const level = r.length ? r[0][2] : "green";
+  const title = level === "green" ? "Ready to merge" : level === "red" ? (can ? "Can merge, but not ready" : "Not ready to merge") : can ? "Can merge, with warnings" : "Not ready yet";
+  return { level, title, reasons: r, can };
+}
+
+// The risk, as the review and the github-pr skills write it. The review posts a commit status
+// ("<project>/review", "round 2 · risk medium"); the pull request text has "## Risk", then a line like
+// "🟢 Low — what it could break". The review's word comes first: it is the one that was checked.
+const RISK = { low: ["Low", "green"], medium: ["Medium", "amber"], high: ["High", "red"] };
+function bodyRisk(body) {
+  const head = /^#{1,6}[ \t]*Risk[ \t]*$/im.exec(body ?? "");
+  if (!head) return null;
+  const line = body.slice(head.index + head[0].length).split("\n").map(x => x.trim()).find(Boolean) ?? "";
+  const m = /^(?:🟢|🟡|🔴|[*_\s-])*(low|medium|high)\b[*_]*\s*(?:[—–:.-]\s*)?(.*)$/i.exec(line);
+  return m ? { level: m[1].toLowerCase(), text: m[2].trim() } : null;
+}
+
+// The pull request's last commits and their commit statuses, in one GraphQL call: the review skill
+// may have run on an older commit, as pr-verify also looks back.
+const STATUS_QUERY = "query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){"
+  + "commits(last:50){nodes{commit{oid status{contexts{context state description targetUrl}}}}}}}}";
+// The newest commit with a review status ("<project>/review", "round 2 · risk medium"): its round, its
+// risk, its sha, and how many commits came after it. null when no commit has one.
+function reviewOf(nodes) {
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const c = nodes[i].commit, s = (c.status?.contexts ?? []).find(x => x.context.endsWith("/review"));
+    if (!s) continue;
+    const level = /\brisk (low|medium|high)\b/i.exec(s.description ?? "")?.[1]?.toLowerCase() ?? null;
+    return { round: /\bround (\d+)/i.exec(s.description ?? "")?.[1] ?? null, level, sha: c.oid.slice(0, 7), since: nodes.length - 1 - i };
+  }
+  return null;
+}
 
 export class PullRequests {
   // wb: the panel. ui: the panel's module helpers { ICON, ago, when, withMenu }.
@@ -156,19 +215,23 @@ export class PullRequests {
       .child(div().text_size(12).text_color(t.dim).child(e.loading ? "Loading…" : "Load more merged and closed")) });
   }
 
-  // Two lines, like GitHub's list: the title, then the number, the author, the age and, for an open
-  // pull request, whether it can merge.
+  // Two lines, like GitHub's list: the title, then the number, the author and the age. An open pull request
+  // has a bar in its verdict's color, its risk and its first problem (or "Ready").
   prRow(repo, pr, t) {
-    const { ICON, ago, withMenu } = this.ui, s = STATE[stateOf(pr)];
-    const ms = pr.state === "OPEN" && !pr.isDraft ? MERGE_STATE[pr.mergeStateStatus] : null;
+    const { ICON, ago, withMenu } = this.ui, s = STATE[stateOf(pr)], v = verdict(pr, false);
+    const risk = pr.state === "OPEN" ? bodyRisk(pr.body) : null;
     // The pull request of the branch you are on reads in bold.
     const current = !repo.detached && pr.headRefName === repo.branch && pr.state === "OPEN";
     const id = "pr-" + repo.path + ":" + pr.number;
     const menu = [{ label: "Copy Pull Request Number", copy: "#" + pr.number }, { label: "Copy Link", copy: pr.url }, { label: "Copy Branch Name", copy: pr.headRefName }];
-    return withMenu(h_flex().id(id), menu).h(PR_ROW).flex_none().pl(8).pr(6).gap(8).items_start().pt(5).rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
-      .tooltip(pr.title + "\n" + pr.headRefName + " → " + pr.baseRefName + (current ? "\nYour current branch" : ""))
+    const tip = [pr.title, pr.headRefName + " → " + pr.baseRefName, current && "Your current branch",
+      v && v.title + (v.reasons.length ? ": " + v.reasons.map(r => r[1].replace(/:.*/, "")).join(", ") : ""),
+      risk && "Risk: " + RISK[risk.level][0] + (risk.text ? " — " + risk.text : "")].filter(Boolean).join("\n");
+    return withMenu(h_flex().id(id), menu).h(PR_ROW).flex_none().pl(2).pr(6).gap(7).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+      .tooltip(tip)
       .on_click((_e, cx) => this.open(repo, pr, cx))
-      .child(svg(ICON(s.icon)).size(14).mt(2).flex_none().text_color(s.color(t)))
+      .child(div().w(3).h(PR_ROW - 12).flex_none().rounded(2).when(Boolean(v), (e) => e.bg(LEVEL_COLOR[v.level](t))))
+      .child(svg(ICON(s.icon)).size(14).flex_none().text_color(s.color(t)))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().truncate().when(current, (e) => e.font_semibold()).child(pr.title))
         .child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
@@ -176,8 +239,16 @@ export class PullRequests {
           .child(div().min_w(0).truncate().child(pr.author?.login ?? "ghost"))
           .child(div().flex_none().child(ago(seconds(pr.updatedAt))))
           .child(div().flex_1())
-          .when(pr.isDraft && pr.state === "OPEN", (e) => e.child(this.chip("Draft", t.dim, t)))
-          .when(Boolean(ms), (e) => e.child(this.chip(ms[0], ms[2](t), t)))));
+          .when(Boolean(risk), (e) => e.child(this.riskTag(risk, t)))
+          .when(Boolean(v), (e) => e.child(v.reasons.length ? this.chip(v.reasons[0][0], LEVEL_COLOR[v.reasons[0][2]](t), t) : this.chip("Ready", t.ansi2, t)))));
+  }
+
+  // A colored dot and the risk word, like the 🟢 in the pull request text.
+  riskTag(risk, t) {
+    const [label, level] = RISK[risk.level], color = LEVEL_COLOR[level](t);
+    return h_flex().flex_none().gap(4).items_center()
+      .child(div().size(7).flex_none().rounded_full().bg(color))
+      .child(div().text_size(10.5).text_color(t.muted).child(label));
   }
 
   chip(text, color, t) {
@@ -186,18 +257,32 @@ export class PullRequests {
 
   // The detail view, in place of the list. It shows the list's data at once, then the details.
   open(repo, pr, cx) {
-    this.detail = { repo: repo.path, number: pr.number, pr, data: null, loading: true, error: null, full: false };
+    this.detail = { repo: repo.path, number: pr.number, pr, data: null, statuses: null, review: undefined, statusError: null, loading: true, error: null, full: false, checks: false };
     this.pending = null; this.menu = false; this.wb.note = null;
     this.fetch(this.detail, cx);
     cx.notify();
   }
 
+  // The details, then the head commit's statuses: their descriptions name what ran, and the review's
+  // has the risk. Without the statuses the view still works.
   fetch(d, cx) {
     d.loading = true; d.error = null;
     cx.spawn(async (cx) => {
       try {
         const data = JSON.parse(await gh(["pr", "view", String(d.number), "--json", DETAIL_FIELDS], d.repo, this.wb.on));
-        if (this.detail === d) { d.data = data; d.pr = { ...d.pr, ...data }; }
+        if (this.detail !== d) return;
+        d.data = data; d.pr = { ...d.pr, ...data };
+        cx.notify();
+        // The owner and the name come from the link: GraphQL fields take no {owner} placeholder.
+        const [, owner, name] = /github\.com\/([^/]+)\/([^/]+)\/pull\//.exec(d.pr.url ?? "") ?? [];
+        try {
+          if (!owner) throw new Error("No GitHub link");
+          const nodes = JSON.parse(await gh(["api", "graphql", "-f", "query=" + STATUS_QUERY, "-f", "owner=" + owner, "-f", "repo=" + name, "-F", "n=" + d.number,
+            "--jq", ".data.repository.pullRequest.commits.nodes"], d.repo, this.wb.on));
+          if (this.detail !== d) return;
+          d.statuses = new Map((nodes[nodes.length - 1]?.commit.status?.contexts ?? []).map(x => [x.context, x]));
+          d.review = reviewOf(nodes); d.statusError = null;
+        } catch (e) { if (this.detail === d) { d.statuses = new Map(); d.statusError = String(e?.message ?? e); } }
       } catch (e) { d.error = String(e?.message ?? e); }
       finally { d.loading = false; cx.notify(); }
     });
@@ -249,24 +334,73 @@ export class PullRequests {
     return div().relative().flex_1().min_h(0).child(content).child(Scrollbar.vertical("pr-detail").absolute().inset_0());
   }
 
-  // Like GitHub's merge box: what stands in the way, then the button and its method dropdown.
+  // Like GitHub's merge box, in three parts: a band in the verdict's color with what stands in the way,
+  // a grid of Checks, Review and Risk, then the merge button. A click on Checks lists each check.
   mergeCard(d, t) {
-    const p = d.pr, n = checkSummary(p.statusCheckRollup), review = REVIEW[p.reviewDecision];
-    const ms = p.mergeable === "CONFLICTING" ? MERGE_STATE.DIRTY : MERGE_STATE[p.mergeStateStatus];
-    const line = (glyph, text, color) => h_flex().gap(8).items_center()
-      .child(div().w(12).flex_none().text_size(12).text_color(color).child(glyph))
-      .child(div().flex_1().min_w(0).text_size(12).child(text));
-    const lines = [];
-    if (n.total) lines.push(line(n.fail ? "✗" : n.pending ? "●" : "✓", "Checks: " + checkText(n), n.fail ? t.ansi1 : n.pending ? t.blocked : t.ansi2));
-    else lines.push(line("–", "No checks", t.dim));
-    if (review) lines.push(line(p.reviewDecision === "APPROVED" ? "✓" : "●", review[0], review[1](t)));
-    if (p.isDraft) lines.push(line("●", "Draft: mark it ready on GitHub before you merge", t.dim));
-    else if (ms) lines.push(line(ms[3] ? "✓" : "✗", ms[1], ms[2](t)));
-    else lines.push(line("●", "GitHub is still checking if it can merge: refresh in a moment", t.dim));
-    const can = !p.isDraft && Boolean(ms?.[3]);
-    return v_flex().gap(8).p(10).rounded(8).border_1().border_color(can ? t.ansi2 + "80" : t.border)
-      .children(lines)
-      .child(this.mergeButton(d, can, t));
+    const p = d.pr, v = verdict(p, true, d.statusError ? undefined : d.review), color = LEVEL_COLOR[v.level](t), line = color + "40";
+    const n = checkSummary(p.statusCheckRollup), items = checkItems(p.statusCheckRollup, d.statuses);
+    const reason = (r) => h_flex().gap(6).items_center()
+      .child(div().size(5).flex_none().rounded_full().bg(LEVEL_COLOR[r[2]](t)))
+      .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.muted).child(r[1]));
+    const band = h_flex().gap(8).items_start().px(10).py(9).bg(color + "1a")
+      .child(div().w(14).flex_none().text_size(14).font_semibold().text_color(color).child(LEVEL_GLYPH[v.level]))
+      .child(v_flex().flex_1().min_w(0).gap(3)
+        .child(div().text_size(13).font_semibold().text_color(color).child(v.title))
+        .when(!v.reasons.length, (e) => e.child(div().text_size(11.5).text_color(t.muted).child("Nothing stands in the way")))
+        .children(v.reasons.map(reason)));
+    // Checks.
+    const ck = !n.total ? ["amber", "None", "Not verified"]
+      : n.fail ? ["red", n.fail + " failed", "of " + n.total]
+      : n.pending ? ["amber", n.pending + " running", "of " + n.total]
+      : ["green", n.pass ? "All passed" : "Skipped", plural(n.total, "check")];
+    const checksTip = items.length
+      ? items.map(i => CHECK_GLYPH[i.state] + " " + i.name + (i.note ? " — " + i.note : "")).join("\n") + "\n\nClick to " + (d.checks ? "hide" : "show") + " the checks"
+      : "No checks ran on this commit.\nThe pr-verify skill posts a verify check when the pull request is ready.";
+    // Review: GitHub's decision (only when a branch rule asks for reviews), else the devkit review's status.
+    const rev = d.review, since = rev?.since ? " · " + plural(rev.since, "commit") + " since" : "";
+    const github = { APPROVED: ["green", "✓", "Approved", "on GitHub"], CHANGES_REQUESTED: ["red", "✗", "Changes", "requested on GitHub"], REVIEW_REQUIRED: ["amber", "●", "Required", "no approval yet"] }[p.reviewDecision];
+    const rv = github ?? (d.statusError ? ["grey", "–", "Unknown", "cannot read statuses"]
+      : rev ? ["green", "✓", "Reviewed", (rev.round ? "round " + rev.round : "devkit") + since]
+      : rev === null ? ["amber", "●", "Not reviewed", "no review yet"] : ["grey", "–", "…", "reading…"]);
+    const reviewTip = [
+      "GitHub review: " + (github ? github[2] + " " + github[3] : "no branch rule asks for one"),
+      d.statusError ? "Devkit review: " + d.statusError
+        : rev ? "Devkit review: round " + (rev.round ?? "?") + " on " + rev.sha + (rev.since ? ", " + plural(rev.since, "commit") + " ago" : ", the newest commit") + (rev.level ? " · risk " + rev.level : "")
+        : rev === null ? "Devkit review: none on this branch (run the review skill)" : "",
+    ].filter(Boolean).join("\n");
+    // Risk: the review's word (checked), else the author's in the pull request text.
+    const text = bodyRisk(p.body), risk = rev?.level ? { level: rev.level, from: "reviewed" + (rev.round ? ", round " + rev.round : "") } : text ? { level: text.level, from: "author's estimate" } : null;
+    const rk = risk ? [RISK[risk.level][1], RISK[risk.level][0], risk.from] : ["grey", "Not stated", d.statuses ? "no Risk section" : "reading…"];
+    const riskTip = risk ? "Risk: " + rk[1] + (text?.text ? " — " + text.text : "") + "\n" + (rev?.level ? "From the devkit review, round " + (rev.round ?? "?") + "." : "From the PR text: the author's estimate, not checked by a review.")
+      : "The PR text has no ## Risk section, and no review gave a risk.";
+    const cell = (id, label, level, glyph, value, sub, tip, onClick) => v_flex().id(id).flex_1().min_w(0).gap(2).px(10).py(8)
+      .when(Boolean(tip), (e) => e.tooltip(tip))
+      .when(Boolean(onClick), (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => onClick(cx)))
+      .child(div().text_size(10).font_semibold().text_color(t.dim).child(label))
+      .child(h_flex().gap(5).items_center().min_w(0)
+        .child(glyph === "dot" ? div().size(8).flex_none().rounded_full().bg(LEVEL_COLOR[level](t))
+          : div().flex_none().text_size(12).font_semibold().text_color(LEVEL_COLOR[level](t)).child(glyph))
+        .child(div().min_w(0).truncate().text_size(12).font_semibold().child(value)))
+      .child(div().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(sub || " "));
+    const grid = h_flex().items_stretch().border_t(1).border_color(line)
+      .child(cell("pr-cell-checks", "CHECKS", ck[0], LEVEL_GLYPH[ck[0]], ck[1], ck[2], checksTip, items.length ? (cx) => { d.checks = !d.checks; cx.notify(); } : null))
+      .child(div().w(1).flex_none().bg(line))
+      .child(cell("pr-cell-review", "REVIEW", rv[0], rv[1], rv[2], rv[3], reviewTip, null))
+      .child(div().w(1).flex_none().bg(line))
+      .child(cell("pr-cell-risk", "RISK", rk[0], "dot", rk[1], rk[2], riskTip, null));
+    // The check list: a click on a check with a page opens it.
+    const checkRow = (i, k) => h_flex().id("pr-check-" + k).h(26).px(10).gap(7).items_center()
+      .when(Boolean(i.url), (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => cx.open_url(i.url)))
+      .tooltip(i.name + (i.note ? "\n" + i.note : ""))
+      .child(div().w(12).flex_none().text_size(12).text_color(LEVEL_COLOR[CHECK_LEVEL[i.state]](t)).child(CHECK_GLYPH[i.state]))
+      .child(div().flex_none().max_w(150).truncate().text_size(12).child(i.name))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(i.note))
+      .when(Boolean(i.url), (e) => e.child(svg(this.ui.ICON("external-link")).size(11).flex_none().text_color(t.dim)));
+    return v_flex().rounded(8).border_1().border_color(color + "66").overflow_hidden()
+      .child(band)
+      .child(grid)
+      .when(d.checks && items.length > 0, (e) => e.child(v_flex().py(3).border_t(1).border_color(line).children(items.map(checkRow))))
+      .child(div().px(10).py(9).border_t(1).border_color(line).child(this.mergeButton(d, v.can, t)));
   }
 
   // The methods the repo allows. The picked one, else a merge commit, else the first allowed.

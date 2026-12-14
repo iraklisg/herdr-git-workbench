@@ -100,19 +100,46 @@ a refresh button in the header.
 
 - Groups: Open (drafts included) and Merged and Closed (both folded at first),
   each with its count; "Load more merged and closed" (+30).
-- **Pull request rows**, 42px, two lines: a 14px state icon (Lucide
-  git-pull-request `ansi2`, git-pull-request-draft `dim`, git-merge `ansi5`,
-  git-pull-request-closed `ansi1`) and the title (semibold when it is the
-  current branch); then `#N`, the author, the age, and for an open one a
-  10px chip from GitHub's merge state: Ready, Checks failing, Blocked, Behind
-  or Conflicts (or Draft). Right-click copies the number, the link or the
-  branch.
+- **Verdict**: an open pull request is red, amber, green or grey (a draft).
+  Red (`ansi1`): merge conflicts, a failed check, a review that asks for
+  changes, or a rule that blocks the merge. Amber (`working`): checks that
+  run, no checks at all ("Not verified"), a requested review, a branch
+  behind its base, or GitHub still checking. Green (`ansi2`): nothing of
+  these. The worst reason decides the color.
+- **Devkit review**: the newest of the pull request's last 50 commits with a
+  commit status whose context ends in `/review` ("round N · risk <level>"),
+  as `pr-verify` also looks back. In the detail view, no such status and no
+  GitHub review decision add amber "Not reviewed".
+- **Risk**: the devkit review's level ("reviewed, round N"), else the first
+  line under `## Risk` in the pull request text ("🟢 Low — …", shown as
+  "author's estimate"). Low is green, Medium amber, High red.
+- **Pull request rows**, 42px, two lines: a 3px bar in the verdict's color
+  (none when not open), a 14px state icon (Lucide git-pull-request `ansi2`,
+  git-pull-request-draft `dim`, git-merge `ansi5`, git-pull-request-closed
+  `ansi1`) and the title (semibold when it is the current branch); then `#N`,
+  the author, the age, and for an open one the risk (a 7px dot and the word,
+  from the text only) and a 10px chip with the worst reason, or "Ready". The
+  tooltip adds the verdict and the risk text. The list gets no merge state
+  from GitHub for every pull request, so a conflict can show only in the
+  detail. Right-click copies the number, the link or the branch.
 - **A click on a pull request** shows its detail in place of the list: a
   header with ←, "PRs", `#N`, refresh and "Open on GitHub"; the title (15px,
   semibold); a state chip, the author and the age; `base ← head` and
-  `+N −N · N files`. For an open one, a merge card: the checks (passed,
-  failed, pending, skipped), the review state and the merge state, then a
-  split button, "Merge pull request" and ▾. The ▾ opens the methods the
+  `+N −N · N files`. For an open one, a merge card (radius 8px, a border in
+  the verdict's color): a band with the verdict's glyph and title ("Ready to
+  merge", "Not ready to merge", "Can merge, with warnings", …) and one line
+  per reason, each with a 5px dot in its own color; then a grid of three
+  columns, CHECKS, REVIEW and RISK, each with a 10px label, a value and a
+  10.5px note. CHECKS: "All passed", "N failed", "N running" or "None / Not
+  verified"; its tooltip lists each check with the status description; a
+  click shows the checks as rows under the grid, and a click on a row opens
+  its page. REVIEW: GitHub's decision (only when a branch rule asks for
+  reviews), else "Reviewed" with "round N" and "· N commits since" when the
+  review is on an older commit, else amber "Not reviewed" ("no review yet");
+  the tooltip names both the GitHub and the devkit review. RISK: a dot, the
+  level and its source ("reviewed, round N" or "author's estimate"); the
+  tooltip has the risk text and says where it comes from. Then a split button, "Merge pull
+  request" and ▾. The ▾ opens the methods the
   repository allows, with "Create a merge commit" first and the default.
   Merge asks at the foot of the panel ("Confirm merge"). Then the
   description, drawn as Markdown, folded with "Show more" when it is long.
@@ -238,6 +265,7 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
   and `clean -f -q -- <untracked paths>`.
   PRs (only while it shows, `gh` with prompts and colors off): `pr list --state open|closed --json …`,
   `repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed`, `pr view <n> --json …`,
+  `api graphql` for the commit statuses of the pull request's last 50 commits (owner and name from its link; the status descriptions, the devkit review and its risk),
   and `pr merge <n> --merge|--squash|--rebase --match-head-commit <sha>`. The description uses
   gpui-base's `TextView.markdown`.
 - It works in a layout block (for example in place of the shipped `changes`

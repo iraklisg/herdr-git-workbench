@@ -11,7 +11,7 @@ A Changes panel for the [Herdr](https://herdr.dev) desktop app that shows
 - Hover a file, a folder or a group to stage (+), unstage (−) or discard (↶) it. Discard asks first.
 - Click a file to see its diff in the full panel, like the Files view; ← goes back. Stage, unstage or discard from there too.
 - A History tab shows a commit graph of all branches, remote branches and tags, like the Git Graph extension for VS Code. Click a commit to see its files, and a file to see its diff.
-- A PRs tab lists each repository's pull requests on GitHub: Open (with drafts), Merged and Closed, with the author, the age and whether an open one can merge. Click one to see its state, branches, checks, review and description, and merge it: pick a merge commit (the default), squash or rebase, then confirm. Comments and files open on GitHub. It needs the GitHub CLI (`gh`), signed in.
+- A PRs tab lists each repository's pull requests on GitHub: Open (with drafts), Merged and Closed, with the author, the age, the risk and a red, amber or green mark for whether an open one is ready. Click one to see why, its checks (hover for the list), the review and the risk, then the description, and merge it: pick a merge commit (the default), squash or rebase, then confirm. Comments and files open on GitHub. It needs the GitHub CLI (`gh`), signed in.
 - Right-click a file to copy its name or its path in the repository, a commit to copy its short SHA, or a repository to copy its branch name.
 - You choose the repositories for each project. The default is the repository of the focused terminal.
 
