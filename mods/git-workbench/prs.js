@@ -83,26 +83,27 @@ const LEVEL_COLOR = { red: (t) => t.ansi1, amber: (t) => t.working, green: (t) =
 const LEVEL_GLYPH = { red: "✗", amber: "●", green: "✓", grey: "–" };
 const SEVERITY = { red: 3, amber: 2, grey: 1, green: 0 };
 
-// Whether an open pull request is ready to merge, and why not. Each reason is [short, long, level]: the
-// short one is the list's chip. The list gets no merge state from GitHub (it says UNKNOWN until a pull
+// Whether an open pull request is ready to merge, and why not. Each reason is [short, long, level, block]:
+// the short one is the list's chip. block, only on a reason that stops GitHub's merge, is the merge card's
+// [title, line]; the other reasons show in the card's grid. The list gets no merge state from GitHub (it says UNKNOWN until a pull
 // request is read alone), so a conflict shows only in the detail view.
 // devkit (detail only): the devkit review found on the branch, null when there is none, undefined while
 // it is read.
 function verdict(p, detail, devkit) {
   if (p.state !== "OPEN") return null;
-  if (p.isDraft) return { level: "grey", title: "Draft", reasons: [["Draft", "Mark it ready on GitHub before you merge", "grey"]], can: false };
+  if (p.isDraft) return { level: "grey", title: "Draft", reasons: [["Draft", "Mark it ready on GitHub before you merge", "grey", ["Draft", "Mark it ready for review on GitHub before you merge."]]], can: false };
   const n = checkSummary(p.statusCheckRollup), ms = p.mergeStateStatus, review = p.reviewDecision, r = [];
-  if (p.mergeable === "CONFLICTING" || ms === "DIRTY") r.push(["Conflicts", "It has merge conflicts", "red"]);
+  if (p.mergeable === "CONFLICTING" || ms === "DIRTY") r.push(["Conflicts", "It has merge conflicts", "red", ["Merge conflicts", "Resolve the merge conflicts before this can merge."]]);
   if (n.fail) r.push([n.fail + " failed", plural(n.fail, "check") + " failed", "red"]);
   if (review === "CHANGES_REQUESTED") r.push(["Changes", "A review asks for changes", "red"]);
-  if (ms === "BLOCKED" && review === "REVIEW_REQUIRED") r.push(["Review", "It needs an approved review", "red"]);
-  else if (ms === "BLOCKED" && !r.length) r.push(["Blocked", "Blocked by a rule: it needs an approval or required checks", "red"]);
+  if (ms === "BLOCKED" && review === "REVIEW_REQUIRED") r.push(["Review", "It needs an approved review", "red", ["Review required", "A branch rule needs an approved review before this can merge."]]);
+  else if (ms === "BLOCKED" && !r.length) r.push(["Blocked", "Blocked by a rule: it needs an approval or required checks", "red", ["Blocked by a rule", "It needs an approval or required checks before this can merge."]]);
   else if (review === "REVIEW_REQUIRED") r.push(["Review", "A review is requested", "amber"]);
   if (detail && devkit === null && !review) r.push(["Not reviewed", "Not reviewed: no review ran on this branch", "amber"]);
   if (n.pending) r.push([n.pending + " running", plural(n.pending, "check") + (n.pending === 1 ? " is" : " are") + " running", "amber"]);
   if (!n.total) r.push(["Not verified", "Not verified: no checks ran on this commit", "amber"]);
-  if (ms === "BEHIND") r.push(["Behind", "The branch is behind its base: update it on GitHub first", "amber"]);
-  if (detail && (!ms || ms === "UNKNOWN")) r.push(["Checking", "GitHub is still checking if it can merge: refresh in a moment", "amber"]);
+  if (ms === "BEHIND") r.push(["Behind", "The branch is behind its base: update it on GitHub first", "amber", ["Branch is behind", "Update the branch with its base on GitHub before this can merge."]]);
+  if (detail && (!ms || ms === "UNKNOWN")) r.push(["Checking", "GitHub is still checking if it can merge: refresh in a moment", "amber", ["Checking", "GitHub is still checking if this can merge: refresh in a moment."]]);
   r.sort((a, b) => SEVERITY[b[2]] - SEVERITY[a[2]]);
   const can = ["CLEAN", "HAS_HOOKS", "UNSTABLE"].includes(ms) && p.mergeable !== "CONFLICTING";
   const level = r.length ? r[0][2] : "green";
@@ -334,20 +335,25 @@ export class PullRequests {
     return div().relative().flex_1().min_h(0).child(content).child(Scrollbar.vertical("pr-detail").absolute().inset_0());
   }
 
-  // Like GitHub's merge box, in three parts: a band in the verdict's color with what stands in the way,
-  // a grid of Checks, Review and Risk, then the merge button. A click on Checks lists each check.
+  // Like GitHub's merge box, in three parts: a band with what stops the merge (conflicts, a draft, a branch
+  // rule), a grid of Checks, Review and Risk, then the merge button. The band shows only a blocker, or
+  // "Ready to merge" when nothing is wrong: checks and reviews are in the grid, not twice. A click on
+  // Checks lists each check.
   mergeCard(d, t) {
     const p = d.pr, v = verdict(p, true, d.statusError ? undefined : d.review), color = LEVEL_COLOR[v.level](t), line = color + "40";
     const n = checkSummary(p.statusCheckRollup), items = checkItems(p.statusCheckRollup, d.statuses);
-    const reason = (r) => h_flex().gap(6).items_center()
-      .child(div().size(5).flex_none().rounded_full().bg(LEVEL_COLOR[r[2]](t)))
-      .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.muted).child(r[1]));
-    const band = h_flex().gap(8).items_start().px(10).py(9).bg(color + "1a")
-      .child(div().w(14).flex_none().text_size(14).font_semibold().text_color(color).child(LEVEL_GLYPH[v.level]))
+    // The blockers, worst first. GitHub can refuse with no blocker of ours (a required check that failed).
+    let blocks = v.reasons.filter(r => r[3]);
+    if (!v.can && !blocks.length) blocks = [["", "", "red", ["Cannot merge yet", "GitHub does not allow the merge yet: see the checks and the review."]]];
+    const head = blocks[0] ?? (v.level === "green" ? ["", "", "green", ["Ready to merge", "Nothing stands in the way."]] : null);
+    const hc = head && LEVEL_COLOR[head[2]](t);
+    const band = head && h_flex().gap(8).items_start().px(10).py(9).bg(hc + "1a").border_b(1).border_color(line)
+      .child(div().w(14).flex_none().text_size(14).font_semibold().text_color(hc).child(LEVEL_GLYPH[head[2]]))
       .child(v_flex().flex_1().min_w(0).gap(3)
-        .child(div().text_size(13).font_semibold().text_color(color).child(v.title))
-        .when(!v.reasons.length, (e) => e.child(div().text_size(11.5).text_color(t.muted).child("Nothing stands in the way")))
-        .children(v.reasons.map(reason)));
+        .child(div().text_size(13).font_semibold().text_color(hc).child(head[3][0]))
+        .child(div().text_size(11.5).text_color(t.muted).child(head[3][1]))
+        .children(blocks.slice(1).map((r) => div().mt(3).pt(4).border_t(1).border_color(hc + "40")
+          .text_size(11.5).text_color(t.muted).child(r[3][0] + ": " + r[3][1]))));
     // Checks.
     const ck = !n.total ? ["amber", "None", "Not verified"]
       : n.fail ? ["red", n.fail + " failed", "of " + n.total]
@@ -382,7 +388,7 @@ export class PullRequests {
           : div().flex_none().text_size(12).font_semibold().text_color(LEVEL_COLOR[level](t)).child(glyph))
         .child(div().min_w(0).truncate().text_size(12).font_semibold().child(value)))
       .child(div().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(sub || " "));
-    const grid = h_flex().items_stretch().border_t(1).border_color(line)
+    const grid = h_flex().items_stretch()
       .child(cell("pr-cell-checks", "CHECKS", ck[0], LEVEL_GLYPH[ck[0]], ck[1], ck[2], checksTip, items.length ? (cx) => { d.checks = !d.checks; cx.notify(); } : null))
       .child(div().w(1).flex_none().bg(line))
       .child(cell("pr-cell-review", "REVIEW", rv[0], rv[1], rv[2], rv[3], reviewTip, null))
@@ -397,7 +403,7 @@ export class PullRequests {
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(i.note))
       .when(Boolean(i.url), (e) => e.child(svg(this.ui.ICON("external-link")).size(11).flex_none().text_color(t.dim)));
     return v_flex().rounded(8).border_1().border_color(color + "66").overflow_hidden()
-      .child(band)
+      .when(Boolean(band), (e) => e.child(band))
       .child(grid)
       .when(d.checks && items.length > 0, (e) => e.child(v_flex().py(3).border_t(1).border_color(line).children(items.map(checkRow))))
       .child(div().px(10).py(9).border_t(1).border_color(line).child(this.mergeButton(d, v.can, t)));

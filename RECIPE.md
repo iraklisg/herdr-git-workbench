@@ -126,9 +126,13 @@ a refresh button in the header.
   header with ←, "PRs", `#N`, refresh and "Open on GitHub"; the title (15px,
   semibold); a state chip, the author and the age; `base ← head` and
   `+N −N · N files`. For an open one, a merge card (radius 8px, a border in
-  the verdict's color): a band with the verdict's glyph and title ("Ready to
-  merge", "Not ready to merge", "Can merge, with warnings", …) and one line
-  per reason, each with a 5px dot in its own color; then a grid of three
+  the verdict's color): a band only for what stops GitHub's merge, like
+  GitHub's merge box: a glyph, a title and one line ("Merge conflicts" /
+  "Resolve the merge conflicts before this can merge.", or "Draft", "Review
+  required", "Blocked by a rule", "Branch is behind", "Checking"); a second
+  blocker adds a line under a thin rule. With no blocker and nothing wrong,
+  a green "Ready to merge" band; with no blocker but checks or a review
+  missing, no band, because the grid shows them. Then a grid of three
   columns, CHECKS, REVIEW and RISK, each with a 10px label, a value and a
   10.5px note. CHECKS: "All passed", "N failed", "N running" or "None / Not
   verified"; its tooltip lists each check with the status description; a
@@ -139,7 +143,7 @@ a refresh button in the header.
   the tooltip names both the GitHub and the devkit review. RISK: a dot, the
   level and its source ("reviewed, round N" or "author's estimate"); the
   tooltip has the risk text and says where it comes from. Then a split button, "Merge pull
-  request" and ▾. The ▾ opens the methods the
+  request" and ▾, off only when GitHub would refuse the merge (a blocker). The ▾ opens the methods the
   repository allows, with "Create a merge commit" first and the default.
   Merge asks at the foot of the panel ("Confirm merge"). Then the
   description, drawn as Markdown, folded with "Show more" when it is long.
