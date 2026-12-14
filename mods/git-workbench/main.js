@@ -1000,7 +1000,10 @@ export default class GitWorkbench extends View {
     else for (const repo of this.repos) this.repoRows(repo, out, t);
     const empty = this.error || (this.loading ? "Loading changes…" : this.root ? null : "No folder");
     // The scroll handle keeps the list's position while a diff is shown.
-    const tab = (id, label, view) => this.title(div().id(id).flex_none()).cursor_pointer().when(this.view !== view, (e) => e.text_color(t.dim).hover((s) => s.text_color(t.foreground)))
+    // Pills, like Herdr's own "Files | Changes" switch: the selected tab has a fill, the others are dim.
+    const tab = (id, label, view) => this.title(div().id(id).flex_none()).h(24).px(8).flex().items_center().rounded(6).cursor_pointer()
+      .when(this.view === view, (e) => e.bg(t.selected).text_color(t.foreground))
+      .when(this.view !== view, (e) => e.text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)))
       .on_click((_e, cx) => this.setView(view, cx)).child(label);
     const listId = this.view + "-list";
     const list = v_flex().id(listId).absolute().inset_0().overflow_y_scroll().track_scroll(this.listScroll[this.view]).p(6).children(out.map(r => r.el))
@@ -1008,7 +1011,8 @@ export default class GitWorkbench extends View {
     return foot(card
       .child(this.headerRow(t)
         // Two views of the same repos: their changes, and their commits.
-        .child(tab("view-changes", "Changes", "changes")).child(tab("view-history", "History", "history")).child(tab("view-prs", "PRs", "prs"))
+        .child(h_flex().flex_none().ml(-8).gap(2).items_center()
+          .child(tab("view-changes", "Changes", "changes")).child(tab("view-history", "History", "history")).child(tab("view-prs", "PRs", "prs")))
         .child(div().flex_1())
         .when(this.view === "changes", (e) => e.child(div().text_size(11).text_color(t.ansi2).child("+" + add)).child(div().text_size(11).text_color(t.ansi1).child("−" + del)))
         .when(this.view === "prs" && Boolean(this.root) && !this.editing, (e) => e.child(this.prs.refreshButton("prs-reload", t, (cx) => this.prs.reload(cx), this.prs.loading())))

@@ -23,8 +23,11 @@ no bottom border, and their titles and view tabs are medium, not semibold.
 **List view**:
 
 - **Header**, 42px, 14px side padding, 1px bottom border: three view tabs,
-  "Changes", "History" and "PRs", 8px apart (both semibold; the other one `dim`, `foreground`
-  on hover); free space; in Changes, total `+N` in `ansi2` and `−N` in `ansi1` (11px);
+  "Changes", "History" and "PRs", as pills like Herdr's own "Files | Changes"
+  switch: 24px high, 8px side padding, radius 6px, 2px apart, moved 8px left so
+  the text lines up with the list. The selected one has the `selected` fill
+  and `foreground` text; the others are `dim`, with the `hover` fill and
+  `foreground` text on hover. Their titles are semibold; free space; in Changes, total `+N` in `ansi2` and `−N` in `ansi1` (11px);
   a 24px "layers" icon button (radius 6px) that opens the repository editor.
 - **List**, 6px padding, scrolls with a vertical scrollbar. For each repository:
   - A 6px gap before every repository except the first.
