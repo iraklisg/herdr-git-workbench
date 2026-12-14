@@ -4,6 +4,7 @@
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, ScrollHandle, InputState, Input } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, pickFolder, checking, shared, setShared, props, openOverlay, closeOverlay } from "herdr";
+import { PullRequests } from "./prs.js";
 
 const ICON = (name) => "mods/git-workbench/icons/" + name + ".svg";
 const ROW = 26, REPO_ROW = 30, LIMIT = 1000, GROUP_INDENT = 8;
@@ -324,7 +325,8 @@ export default class GitWorkbench extends View {
     this.open = null; this.selected = null; this.editing = false;
     // History: which commits show their files, those files (by repo and sha), and how many commits per repo.
     this.view = "changes"; this.expanded = new Set(); this.commitFiles = new Map(); this.limits = new Map();
-    this.listScroll = { changes: ScrollHandle.new(), history: ScrollHandle.new() };
+    this.prs = new PullRequests(this, { ICON, ago, when, withMenu });
+    this.listScroll = { changes: ScrollHandle.new(), history: ScrollHandle.new(), prs: ScrollHandle.new() };
     if (checking()) return;
     this.refresh(cx);
     cx.timer.every(10000, (cx) => this.refresh(cx));
@@ -388,6 +390,7 @@ export default class GitWorkbench extends View {
         if (project.root !== this.root || on !== this.on) {
           this.collapsed = new Set(); this.setOpen(null); this.selected = null; this.editing = false; this.note = null; this.pending = null;
           this.expanded = new Set(); this.commitFiles = new Map(); this.limits = new Map();
+          this.prs.reset();
         }
         this.root = project.root; this.on = on;
         const rels = ["", ...project.extra.filter(r => r !== "")];
@@ -399,6 +402,7 @@ export default class GitWorkbench extends View {
         }));
         if (asked !== locationKey()) return;
         this.repos = repos; this.error = null;
+        if (this.view === "prs") this.prs.ensure(repos, cx);
         this.watch(paths.filter(p => !paths.some(o => o !== p && inside(p, o))), cx);
         // After a stage or unstage, the open file follows to its other group; when it is gone, the list shows again.
         const find = (sel) => this.repos.find(r => r.path === sel.repo)?.[sel.group].some(f => f.path === sel.path);
@@ -564,7 +568,7 @@ export default class GitWorkbench extends View {
 
   setView(view, cx) {
     if (this.view === view) return;
-    this.view = view; this.hovered = null; this.pending = null;
+    this.view = view; this.hovered = null; this.pending = null; this.prs.pending = null; this.prs.menu = false;
     this.refresh(cx); cx.notify();
   }
 
@@ -820,10 +824,11 @@ export default class GitWorkbench extends View {
         .child(svg(ICON("git-branch")).size(12).flex_none().text_color(t.dim))
         .child(div().max_w(140).truncate().text_size(11).text_color(t.dim).child(repo.branch)))
       .when(Boolean(repo.upstream) || canPublish(repo), (e) => e.child(this.syncButton(repo, key, t)))
-      .child(div().px(5).rounded(8).bg(t.background).text_size(10).text_color(t.muted).child(String(count))) });
+      .child(div().px(5).rounded(8).bg(t.background).text_size(10).text_color(t.muted).child(String((this.view === "prs" ? this.prs.count(repo) : count) ?? "…"))) });
     if (!open) return;
     if (repo.error) { out.push({ h: ROW, el: div().px(12).h(ROW).flex_none().truncate().text_size(11).text_color(t.ansi1).child(repo.error) }); return; }
     if (this.view === "history") { this.historyRows(repo, out, t); return; }
+    if (this.view === "prs") { this.prs.rows(repo, out, t); return; }
     if (!count) out.push({ h: ROW, el: div().pl(GROUP_INDENT).h(ROW).flex_none().flex().items_center().text_size(12).text_color(t.dim).child("No changes") });
     this.groupRows(repo, "staged", "Staged", repo.staged, out, t);
     this.groupRows(repo, "changes", "Unstaged", repo.changes, out, t);
@@ -971,12 +976,15 @@ export default class GitWorkbench extends View {
     const t = theme();
     const foot = (e) => e
       .when(Boolean(this.pending), (e) => e.child(this.discardBar(t)))
+      .when(Boolean(this.prs.pending), (e) => e.child(this.prs.confirmBar(t)))
       // The note stays until the next action or until the user closes it.
       .when(Boolean(this.note), (e) => e.child(h_flex().items_start().gap(6).pl(10).pr(4).py(4).border_t(1).border_color(t.border)
         .child(div().flex_1().min_w(0).py(2).text_size(11).text_color(t.ansi1).child(this.note))
         .child(this.iconButton("close-note", "x", t, (cx) => { this.note = null; cx.notify(); }))));
     const card = v_flex().id("git-workbench").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!this.bare(), (e) => e.rounded(10).bg(t.background).border_1().border_color(t.border));
+    // A pull request click shows its detail in place of the list; back returns to the list.
+    if (this.view === "prs" && this.prs.detail) return foot(card.child(this.prs.header(t)).child(this.prs.body(t)));
     // A file click shows its diff in place of the list, like the Files view; back returns to the list.
     if (this.open) return foot(card
       .child(this.diffHeader(t))
@@ -1000,9 +1008,10 @@ export default class GitWorkbench extends View {
     return foot(card
       .child(this.headerRow(t)
         // Two views of the same repos: their changes, and their commits.
-        .child(tab("view-changes", "Changes", "changes")).child(tab("view-history", "History", "history"))
+        .child(tab("view-changes", "Changes", "changes")).child(tab("view-history", "History", "history")).child(tab("view-prs", "PRs", "prs"))
         .child(div().flex_1())
         .when(this.view === "changes", (e) => e.child(div().text_size(11).text_color(t.ansi2).child("+" + add)).child(div().text_size(11).text_color(t.ansi1).child("−" + del)))
+        .when(this.view === "prs" && Boolean(this.root) && !this.editing, (e) => e.child(this.prs.refreshButton("prs-reload", t, (cx) => this.prs.reload(cx), this.prs.loading())))
         .when(Boolean(this.root), (e) => e.child(div().id("edit-repos").size(24).flex().items_center().justify_center().rounded(6).cursor_pointer()
           .when(this.editing, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.editRepos(cx))
           .child(svg(ICON("layers")).size(14).text_color(t.muted)))))

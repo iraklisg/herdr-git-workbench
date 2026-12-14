@@ -22,8 +22,8 @@ no bottom border, and their titles and view tabs are medium, not semibold.
 
 **List view**:
 
-- **Header**, 42px, 14px side padding, 1px bottom border: two view tabs,
-  "Changes" and "History", 8px apart (both semibold; the other one `dim`, `foreground`
+- **Header**, 42px, 14px side padding, 1px bottom border: three view tabs,
+  "Changes", "History" and "PRs", 8px apart (both semibold; the other one `dim`, `foreground`
   on hover); free space; in Changes, total `+N` in `ansi2` and `−N` in `ansi1` (11px);
   a 24px "layers" icon button (radius 6px) that opens the repository editor.
 - **List**, 6px padding, scrolls with a vertical scrollbar. For each repository:
@@ -90,6 +90,30 @@ newest first (`--date-order`), with "Load more commits" (+50).
   the rows. The files are its changes against its first parent (the empty
   tree for a first commit), loaded once and kept. No actions on past commits.
 - "Load more commits" shows the lanes that go on past the last commit.
+
+**PRs view** (the PRs tab): the same repo bands, each with its number of open
+pull requests; under each, its pull requests from the GitHub CLI (`gh`), and
+a refresh button in the header.
+
+- Groups: Open (drafts included) and Merged and Closed (both folded at first),
+  each with its count; "Load more merged and closed" (+30).
+- **Pull request rows**, 42px, two lines: a 14px state icon (Lucide
+  git-pull-request `ansi2`, git-pull-request-draft `dim`, git-merge `ansi5`,
+  git-pull-request-closed `ansi1`) and the title (semibold when it is the
+  current branch); then `#N`, the author, the age, and for an open one a
+  10px chip from GitHub's merge state: Ready, Checks failing, Blocked, Behind
+  or Conflicts (or Draft). Right-click copies the number, the link or the
+  branch.
+- **A click on a pull request** shows its detail in place of the list: a
+  header with ←, "PRs", `#N`, refresh and "Open on GitHub"; the title (15px,
+  semibold); a state chip, the author and the age; `base ← head` and
+  `+N −N · N files`. For an open one, a merge card: the checks (passed,
+  failed, pending, skipped), the review state and the merge state, then a
+  split button, "Merge pull request" and ▾. The ▾ opens the methods the
+  repository allows, with "Create a merge commit" first and the default.
+  Merge asks at the foot of the panel ("Confirm merge"). Then the
+  description, drawn as Markdown, folded with "Show more" when it is long.
+- No comments, reviews or files: "Open on GitHub" shows them.
 
 **Branch switcher**, like VS Code's "Checkout to…": a popup at the pointer,
 320 × 360px, `popover` fill, 8px padding, 6px gaps.
@@ -179,9 +203,10 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
 
 ## Built from
 
-- One mod, `mods/git-workbench/`: `main.js`, `mod.json`
+- One mod, `mods/git-workbench/`: `main.js`, `prs.js` (the PRs view), `mod.json`
   (`{"place": "right", "size": 368}`), `icons/` (Lucide: book-marked,
-  chevron-down, chevron-right, cloud-upload, copy, folder, git-branch, layers, minus, plus, refresh-cw, undo-2, x).
+  chevron-down, chevron-right, cloud-upload, copy, external-link, folder, git-branch, git-merge,
+  git-pull-request, git-pull-request-closed, git-pull-request-draft, layers, minus, plus, refresh-cw, undo-2, x).
 - gpui-kit: `View`, `div`, `svg`, `PathBuilder` (with `window.paint_path`); gpui-base: `v_flex`, `h_flex`,
   `Scrollbar`, `v_virtual_list`. Element events: `on_click`, `on_hover`,
   `tooltip`, `track_scroll` with gpui-base's `ScrollHandle`,
@@ -208,6 +233,10 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
   `restore --staged -- <paths>`, or `rm --cached -f -q -r -- <paths>` when the
   repo has no commit yet; discard: `restore --worktree -- <tracked paths>`
   and `clean -f -q -- <untracked paths>`.
+  PRs (only while it shows, `gh` with prompts and colors off): `pr list --state open|closed --json …`,
+  `repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed`, `pr view <n> --json …`,
+  and `pr merge <n> --merge|--squash|--rebase --match-head-commit <sha>`. The description uses
+  gpui-base's `TextView.markdown`.
 - It works in a layout block (for example in place of the shipped `changes`
   in the right panel stack) or as a pane or tab.
 
@@ -280,5 +309,8 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
   at the merge commit. HEAD has a hollow dot. A click on a merge commit lists the files it brought in (against
   its first parent); a click on one of them opens its diff with the commit's
   hash in the header, and ← returns to History.
+- PRs lists the pull requests of each repository. A click shows the detail; the
+  merge method dropdown starts on a merge commit, and Merge asks before it acts.
+  Without `gh`, or not signed in, PRs shows a short note and the other tabs work.
 - During a merge conflict, the conflicted file's diff shows the conflict
   markers in green with line numbers from 1, and no marker columns in the text.
