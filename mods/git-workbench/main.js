@@ -1,12 +1,14 @@
 // Changes for several git repos at once, as a tree per repo, with staging.
 // Derived from the "changes" mod shipped with Herdr (Apache-2.0); modified.
 // The repo list for a project is kept in Herdr's shared state ("git-workbench.projects"), keyed by the project root.
-import { View, div, svg } from "gpui-kit";
+import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, ScrollHandle, InputState, Input } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, pickFolder, checking, shared, setShared, props, openOverlay, closeOverlay } from "herdr";
 
 const ICON = (name) => "mods/git-workbench/icons/" + name + ".svg";
-const ROW = 26, REPO_ROW = 30, LIMIT = 1000, GROUP_INDENT = 8, RAIL_X = 10;
+const ROW = 26, REPO_ROW = 30, LIMIT = 1000, GROUP_INDENT = 8;
+// The commit graph: lane width, left padding, and the most lanes the narrow panel shows (more are cut).
+const LANE = 12, GRAPH_PAD = 4, MAX_LANES = 6;
 // The last terminal folder seen in each space. When a mod pane (this one, or any other)
 // has the focus, it has no folder, so the panel keeps showing the project of that terminal.
 // Kept at module level on purpose: every copy of the mod shares it.
@@ -93,12 +95,37 @@ function parseNumstat(text, into) {
 
 // History. git log fields are split by \x1f, records by \x1e.
 const LOG_FORMAT = "--format=%H%x1f%h%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s%x1e", COMMITS = 50;
-function parseLog(text, side = "") {
+function parseLog(text) {
   return text.split("\x1e").map(s => s.replace(/^\n/, "")).filter(Boolean).map((rec) => {
     const [sha, short, parents, author, at, refs, ...subject] = rec.split("\x1f");
-    // Remote HEAD pointers (origin/HEAD) say nothing new; the rest show as badges.
-    const names = refs ? refs.split(", ").filter(r => r && !/(^|\/)HEAD$/.test(r)) : [];
-    return { sha, short, parents: parents ? parents.split(" ") : [], author, at: Number(at), refs: names, subject: subject.join("\x1f"), side };
+    const all = refs ? refs.split(", ") : [];
+    // Remote HEAD pointers (origin/HEAD) and a detached "HEAD" say nothing new; the rest show as badges.
+    const names = all.filter(r => r && !/(^|\/)HEAD$/.test(r));
+    const head = all.some(r => r === "HEAD" || r.startsWith("HEAD -> "));
+    return { sha, short, parents: parents ? parents.split(" ") : [], author, at: Number(at), refs: names, head, subject: subject.join("\x1f") };
+  });
+}
+// The commit graph, as in the Git Graph extension for VS Code. Each lane holds the sha that it waits for (its
+// next commit down), and a freed lane is used again. For each commit: its lane, the lanes at the top of its row,
+// the lanes at the bottom, and the lanes that its dot connects to (its parents). Lanes that wait for this commit
+// end at its dot.
+function layoutGraph(commits) {
+  const lanes = [];
+  const free = () => { const i = lanes.indexOf(null); return i < 0 ? lanes.length : i; };
+  return commits.map((c) => {
+    const top = lanes.slice();
+    let col = lanes.indexOf(c.sha);
+    if (col < 0) col = free();
+    for (let i = 0; i < lanes.length; i++) if (lanes[i] === c.sha) lanes[i] = null;
+    lanes[col] = c.parents[0] ?? null;
+    const joins = c.parents.length ? [col] : [];
+    for (const p of c.parents.slice(1)) {
+      let lane = lanes.indexOf(p);
+      if (lane < 0) { lane = free(); lanes[lane] = p; }
+      joins.push(lane);
+    }
+    while (lanes.length && lanes[lanes.length - 1] === null) lanes.pop();
+    return { col, top, bottom: lanes.slice(), joins };
   });
 }
 // "M\0path\0", or "R100\0old\0new\0" for a rename or copy.
@@ -368,7 +395,7 @@ export default class GitWorkbench extends View {
         const repos = await Promise.all(paths.map((path, i) => this.readRepo(path, rels[i], paths)));
         if (asked !== locationKey()) return;
         if (this.view === "history") await Promise.all(repos.map(async (r) => {
-          if (!r.error && r.hasHead) r.history = await this.readHistory(r).catch((e) => ({ commits: [], incoming: [], error: String(e?.message ?? e) }));
+          if (!r.error && r.hasHead) r.history = await this.readHistory(r).catch((e) => ({ commits: [], error: String(e?.message ?? e) }));
         }));
         if (asked !== locationKey()) return;
         this.repos = repos; this.error = null;
@@ -445,19 +472,15 @@ export default class GitWorkbench extends View {
     return repo;
   }
 
-  // The branch's last commits, which of them are not pushed, and the commits to pull (as of the last fetch).
+  // The last commits of all branches, remote branches and tags, newest first (like Git Graph's date order),
+  // with the graph lanes. Stashes are not part of it.
   async readHistory(repo) {
-    const git = (args) => exec("git", [...READ, ...args], { cwd: repo.path, on: this.on });
     const limit = this.limits.get(repo.path) ?? COMMITS;
-    const [main, incoming, outgoing] = await Promise.all([
-      git(["log", LOG_FORMAT, "-n", String(limit + 1), "HEAD", "--"]),
-      repo.behind > 0 ? git(["log", LOG_FORMAT, "-n", String(COMMITS), "HEAD..@{upstream}", "--"]) : null,
-      repo.ahead > 0 ? git(["rev-list", "-n", "1000", "@{upstream}..HEAD", "--"]) : null,
-    ]);
-    if (main.code !== 0) throw new Error(main.stderr.trim() || "git log failed");
-    const unpushed = new Set(outgoing?.code === 0 ? outgoing.stdout.split("\n").filter(Boolean) : []);
-    const commits = parseLog(main.stdout).map(c => ({ ...c, side: unpushed.has(c.sha) ? "out" : "" }));
-    return { commits: commits.slice(0, limit), more: commits.length > limit, incoming: incoming?.code === 0 ? parseLog(incoming.stdout, "in") : [] };
+    const log = await exec("git", [...READ, "log", LOG_FORMAT, "--date-order", "-n", String(limit + 1), "--branches", "--remotes", "--tags", "HEAD", "--"], { cwd: repo.path, on: this.on });
+    if (log.code !== 0) throw new Error(log.stderr.trim() || "git log failed");
+    const all = parseLog(log.stdout), commits = all.slice(0, limit), graph = layoutGraph(commits);
+    const lanes = Math.max(1, ...graph.map(g => Math.max(g.top.length, g.bottom.length, g.col + 1)));
+    return { commits, graph, width: GRAPH_PAD * 2 + LANE * Math.min(lanes, MAX_LANES), more: all.length > limit };
   }
 
   // A commit's files open on a click: its changes against its first parent (the empty tree for a first commit).
@@ -695,18 +718,44 @@ export default class GitWorkbench extends View {
   }
 
   // A row inside a group, indented under its repo.
-  // In History, rail is the color of the commit line that runs through the indent.
+  // In History, rail is { lanes, width }: the graph lanes that run through the rows of an open commit.
   groupLine(id, depth, t, rail) {
-    return h_flex().id(id).h(ROW).flex_none().pr(6).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
-      .child(div().relative().h(ROW).w(GROUP_INDENT + depth * 14).flex_none()
-        .when(Boolean(rail), (e) => e.child(div().absolute().left(RAIL_X).w(2).top(0).bottom(0).bg(rail))));
+    const row = h_flex().id(id).h(ROW).flex_none().pr(6).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover));
+    if (!rail) return row.child(div().h(ROW).w(GROUP_INDENT + depth * 14).flex_none());
+    return row.child(this.graphCell(rail.width, rail.lanes.map((sha, i) => sha && this.lane(i, i, 0, ROW, t)), null))
+      .child(div().h(ROW).w((depth - 1) * 14).flex_none());
   }
 
-  // The commit graph's cell: a line (cut at the dot for the first and last commit) and a dot. A merge has a hollow dot.
-  railCell(color, first, last, merge, t) {
-    return div().relative().h(ROW).w(GROUP_INDENT + 14).flex_none()
-      .child(div().absolute().left(RAIL_X).w(2).top(first ? ROW / 2 : 0).bottom(last ? ROW / 2 : 0).bg(color))
-      .child(div().absolute().left(RAIL_X - 3).top(ROW / 2 - 4).size(8).rounded_full().border_2().border_color(color).bg(merge ? t.background : color));
+  // Each lane has its own color, in turn from the terminal palette, as in Git Graph.
+  laneColor(i, t) {
+    const colors = [t.accent, t.ansi2, t.ansi5, t.ansi3, t.ansi6, t.ansi1, t.ansi4];
+    return colors[i % colors.length];
+  }
+
+  // One line of the graph, from lane a at y1 down to lane b at y2. A line between two lanes is an S curve.
+  lane(a, b, y1, y2, t, color) {
+    const x = (i) => GRAPH_PAD + LANE / 2 + i * LANE, mid = (y1 + y2) / 2;
+    const path = a === b ? PathBuilder.stroke(2).move_to(x(a), y1).line_to(x(b), y2)
+      : PathBuilder.stroke(2).move_to(x(a), y1).cubic_bezier_to(x(b), y2, x(a), mid, x(b), mid);
+    return globalThis.window.paint_path(path.build(), color ?? this.laneColor(a, t)).absolute().top(0).left(0).size_full();
+  }
+
+  // The graph part of a row. Lanes past MAX_LANES are cut.
+  graphCell(width, lines, dot) {
+    return div().relative().h(ROW).w(width).flex_none().overflow_hidden().children(lines.filter(Boolean)).when(Boolean(dot), (e) => e.child(dot));
+  }
+
+  // A commit's graph cell: the lanes that pass, the lanes that end at its dot (curves to it), and lines from
+  // its dot to its parents' lanes. HEAD has a hollow dot.
+  commitCell(c, g, width, t) {
+    const mid = ROW / 2, lines = [];
+    g.top.forEach((sha, i) => {
+      if (!sha) return;
+      lines.push(sha === c.sha ? this.lane(i, g.col, 0, mid, t) : this.lane(i, i, 0, ROW, t));
+    });
+    for (const j of g.joins) lines.push(this.lane(g.col, j, mid, ROW, t, this.laneColor(j, t)));
+    const color = this.laneColor(g.col, t), x = GRAPH_PAD + LANE / 2 + g.col * LANE;
+    return this.graphCell(width, lines, div().absolute().left(x - 4).top(mid - 4).size(8).rounded_full().border_2().border_color(color).bg(c.head ? t.background : color));
   }
 
   treeRows(repo, group, node, prefix, depth, out, t, rail) {
@@ -787,36 +836,31 @@ export default class GitWorkbench extends View {
     if (!repo.hasHead) return line("No commits yet");
     if (!h) return line("Loading commits…");
     if (h.error) return line(h.error, t.ansi1);
-    // Like VS Code: the commits to pull first, then the branch, its unpushed commits in green.
-    if (h.incoming.length) {
-      line("Incoming from " + (repo.upstream || "upstream"));
-      h.incoming.forEach((c, i) => this.commitRows(repo, c, i === 0, i === h.incoming.length - 1, out, t));
-      line(repo.branch);
-    }
-    h.commits.forEach((c, i) => this.commitRows(repo, c, i === 0, i === h.commits.length - 1 && !h.more, out, t));
+    h.commits.forEach((c, i) => this.commitRows(repo, c, h.graph[i], h.width, out, t));
+    // The lanes that go on past the last loaded commit run through this row.
+    const rest = h.graph[h.graph.length - 1]?.bottom ?? [];
     if (h.more) out.push({ h: ROW, el: h_flex().id("more-" + repo.path).h(ROW).flex_none().items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
-      .child(div().relative().h(ROW).w(GROUP_INDENT + 14).flex_none().child(div().absolute().left(RAIL_X).w(2).top(0).h(ROW / 2).bg(t.accent)))
+      .child(this.graphCell(h.width, rest.map((sha, i) => sha && this.lane(i, i, 0, ROW / 2, t)), null))
       .child(div().text_size(12).text_color(t.dim).child("Load more commits"))
       .on_click((_e, cx) => { this.limits.set(repo.path, (this.limits.get(repo.path) ?? COMMITS) + COMMITS); this.refresh(cx); }) });
   }
 
-  commitRows(repo, c, first, last, out, t) {
+  commitRows(repo, c, g, width, out, t) {
     const key = "c:" + repo.path + ":" + c.sha, open = this.expanded.has(key);
-    const color = c.side === "in" ? t.ansi1 : c.side === "out" ? t.ansi2 : t.accent;
-    // "HEAD -> main" is the branch you are on; "tag: v1" a tag.
+    // "HEAD -> main" is the branch you are on; "tag: v1" a tag. As in Git Graph, the names come before the subject.
     const refs = c.refs.map(r => ({ head: r.startsWith("HEAD -> "), name: r.replace(/^HEAD -> /, "").replace(/^tag: /, "") }));
     const badge = (r) => div().flex_none().max_w(110).truncate().px(5).rounded(8).text_size(10)
       .when(r.head, (e) => e.bg(t.accent).text_color(t.accent_foreground)).when(!r.head, (e) => e.bg(t.raised).text_color(t.muted)).child(r.name);
     out.push({ h: ROW, el: withMenu(h_flex().id("row-" + key), [{ label: "Copy Commit SHA", copy: c.short }]).h(ROW).flex_none().pr(6).gap(6).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
       .tooltip(c.short + " · " + c.author + " · " + when(c.at) + (c.parents.length > 1 ? " · merge" : "") + "\n" + c.subject + (c.refs.length ? "\n" + c.refs.join(", ") : ""))
       .on_click((_e, cx) => this.toggleCommit(repo, c, cx))
-      .child(this.railCell(color, first, last && !open, c.parents.length > 1, t))
-      .child(div().flex_1().min_w(0).truncate().child(c.subject))
+      .child(this.commitCell(c, g, width, t))
       .children(refs.slice(0, 2).map(badge))
       .when(refs.length > 2, (e) => e.child(div().flex_none().text_size(10).text_color(t.dim).child("+" + (refs.length - 2))))
+      .child(div().flex_1().min_w(0).truncate().child(c.subject))
       .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(c.at))) });
     if (!open) return;
-    const entry = this.commitFiles.get(repo.path + "\0" + c.sha), rail = last ? null : color;
+    const entry = this.commitFiles.get(repo.path + "\0" + c.sha), rail = { lanes: g.bottom, width };
     const line = (text, color2) => out.push({ h: ROW, el: this.groupLine("info-" + key, 1, t, rail).cursor_default().text_size(11).text_color(color2 ?? t.dim).child(text) });
     if (!entry || entry.loading) return line("Loading files…");
     if (entry.error) return line(entry.error, t.ansi1);

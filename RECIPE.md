@@ -62,24 +62,34 @@ no bottom border, and their titles and view tabs are medium, not semibold.
     The selected file's row has the `selected` fill.
 - An error note (11px, `ansi1`) under the list when an action fails.
 
-**History view** (the History tab): the same repo bands; under each, the
-branch's last 50 commits, newest first, with "Load more commits" (+50).
+**History view** (the History tab): the same repo bands; under each, a
+commit graph like the Git Graph extension for VS Code: the last 50 commits of
+all local branches, remote branches and tags (and HEAD, stashes left out),
+newest first (`--date-order`), with "Load more commits" (+50).
 
-- When the branch is behind, first "Incoming from origin/main" (11px, `dim`),
-  the commits to pull, then the branch name, then the branch's commits.
-- **Commit rows**, 26px: a 22px rail cell (a 2px line at x=10, cut at the dot
-  for the first and last commit; an 8px dot, hollow with a `background` fill
-  for a merge), the subject (truncated), up to two ref badges (10px, radius
-  8px, max 110px: the checked-out branch in `accent`/`accent_foreground`,
-  others `raised`/`muted`, "tag: " and "HEAD -> " dropped, `*/HEAD` left
-  out, "+N" for more), and the age ("now", "5m", "3h", "2d", "1w", "4mo", "1y";
-  11px, `dim`). The line and dot are `accent`; unpushed commits `ansi2`;
-  incoming commits `ansi1`. Tooltip: short hash · author · local date and
-  time (· merge), the subject, and all refs.
+- **Lanes**: each commit gets a lane, 12px wide, after 4px of padding. A lane
+  waits for its next commit (the first parent), and a freed lane is used
+  again. The graph is as wide as the most lanes in the loaded commits, up to
+  6 lanes; lanes past the sixth are cut. Lane colors, in turn: `accent`,
+  `ansi2`, `ansi5`, `ansi3`, `ansi6`, `ansi1`, `ansi4`.
+- **Lines**: 2px, drawn with `PathBuilder` and `window.paint_path`. A lane
+  that passes a row is a straight line. A lane that ends at a commit (a
+  branch that joins it) is an S curve from the top of the row to the dot. A
+  merge has an S curve from its dot down to the lane of each extra parent, in
+  that lane's color. A branch tip has no line above its dot.
+- **Commit rows**, 26px: the graph cell (an 8px dot in the lane's color,
+  hollow with a `background` fill for HEAD), up to two ref badges (10px,
+  radius 8px, max 110px: the checked-out branch in
+  `accent`/`accent_foreground`, others `raised`/`muted`, "tag: " and
+  "HEAD -> " dropped, `*/HEAD` left out, "+N" for more), the subject
+  (truncated), and the age ("now", "5m", "3h", "2d", "1w", "4mo", "1y";
+  11px, `dim`). Tooltip: short hash · author · local date and time
+  (· merge), the subject, and all refs.
 - **A click on a commit** shows its changed files under it, as the same tree
-  as Changes (marks, counts, renames), with the commit's line running through
-  the indent. The files are its changes against its first parent (the empty
+  as Changes (marks, counts, renames), with the graph lanes running through
+  the rows. The files are its changes against its first parent (the empty
   tree for a first commit), loaded once and kept. No actions on past commits.
+- "Load more commits" shows the lanes that go on past the last commit.
 
 **Branch switcher**, like VS Code's "Checkout to…": a popup at the pointer,
 320 × 360px, `popover` fill, 8px padding, 6px gaps.
@@ -172,7 +182,7 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
 - One mod, `mods/git-workbench/`: `main.js`, `mod.json`
   (`{"place": "right", "size": 368}`), `icons/` (Lucide: book-marked,
   chevron-down, chevron-right, cloud-upload, copy, folder, git-branch, layers, minus, plus, refresh-cw, undo-2, x).
-- gpui-kit: `View`, `div`, `svg`; gpui-base: `v_flex`, `h_flex`,
+- gpui-kit: `View`, `div`, `svg`, `PathBuilder` (with `window.paint_path`); gpui-base: `v_flex`, `h_flex`,
   `Scrollbar`, `v_virtual_list`. Element events: `on_click`, `on_hover`,
   `tooltip`, `track_scroll` with gpui-base's `ScrollHandle`,
   `on_mouse_down("right")`, `cx.write_to_clipboard`.
@@ -190,9 +200,8 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
   `rev-parse --verify -q HEAD`, `branch --show-current`,
   `diff [--cached] --numstat -z`,
   `rev-list --left-right --count @{upstream}...HEAD`, `rev-parse --show-toplevel`.
-  History (only while it shows): `log --format=%H%x1f%h%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s%x1e -n 51 HEAD --`,
-  the same for `HEAD..@{upstream}` (incoming), `rev-list @{upstream}..HEAD`
-  (unpushed); a commit's files: `diff -M --name-status -z <parent> <sha>` and
+  History (only while it shows): `log --format=%H%x1f%h%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s%x1e --date-order -n 51 --branches --remotes --tags HEAD --`;
+  a commit's files: `diff -M --name-status -z <parent> <sha>` and
   `diff -M --numstat -z <parent> <sha>`, with `hash-object -t tree /dev/null`
   as the parent of a first commit; its file diff: `diff <parent> <sha> -- <path>`.
   Actions use `git --literal-pathspecs`: `add -A -- <paths>`;
@@ -266,9 +275,9 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
   click publishes it, and the sync button takes its place. The icon spins
   while it works.
 - At zoom 1.1, the card's bottom border is visible in both views.
-- History shows the branch's commits with refs and ages; a repo that is
-  ahead and behind shows the incoming commits first and its unpushed commits
-  in green. A click on a merge commit lists the files it brought in (against
+- History shows a commit graph of all branches with refs and ages. A branch
+  that was merged shows as its own lane that joins the main lane with a curve
+  at the merge commit. HEAD has a hollow dot. A click on a merge commit lists the files it brought in (against
   its first parent); a click on one of them opens its diff with the commit's
   hash in the header, and ← returns to History.
 - During a merge conflict, the conflicted file's diff shows the conflict
