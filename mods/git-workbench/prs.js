@@ -328,10 +328,21 @@ export class PullRequests {
         .child(svg(ICON("external-link")).size(14).text_color(t.muted)));
   }
 
+  // A click draws the panel again at once, so the icon turns while the read runs.
   refreshButton(id, t, onClick, spinning) {
     return div().id(id).size(20).flex_none().flex().items_center().justify_center().rounded(4).cursor_pointer().tooltip("Refresh")
-      .hover((s) => s.bg(t.raised)).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
+      .hover((s) => s.bg(t.raised)).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); cx.notify(); })
       .child(svg(this.ui.ICON("refresh-cw")).size(13).text_color(t.muted).when(spinning, (e) => e.spin(1000)));
+  }
+
+  // In a repo's band, in place of the sync button: reads the repo's pull requests again, and turns while they load.
+  repoButton(repo, key, t) {
+    const loading = Boolean(this.entry(repo)?.loading);
+    return h_flex().id("prs-reload-" + key).flex_none().h(20).px(4).items_center().rounded(4)
+      .tooltip(loading ? "Loading pull requests…" : "Refresh pull requests")
+      .when(!loading, (e) => e.cursor_pointer().hover((s) => s.bg(t.background)))
+      .on_click((_e, cx) => { cx.stop_propagation(); if (!loading) { this.load(repo, cx); cx.notify(); } })
+      .child(svg(this.ui.ICON("refresh-cw")).size(12).flex_none().text_color(t.dim).when(loading, (e) => e.spin(1000)));
   }
 
   body(t) {
