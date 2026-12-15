@@ -218,10 +218,12 @@ a refresh button in the header.
   as tooltip); a "Staged" or "Unstaged" badge (10px, `muted`, 1px border, radius 4px, padding 5px × 1px; for a
   commit's file, its 7-character hash); `+N`/`−N`; then 20px buttons for
   this file: − on staged; discard and + on unstaged; none for a commit.
-  Last, a 20px Lucide text-wrap button (tooltip "Wrap lines"), with the
-  `selected` fill while wrap is on. The choice is kept in shared state
-  (`git-workbench.diffWrap`), so every copy of the mod and every later diff
-  uses it.
+  Then a 20px Lucide columns-2 button (tooltip "Side by side view"), left
+  out for a conflicted file's combined diff. Last, a 20px Lucide text-wrap
+  button (tooltip "Wrap lines"). Each has the `selected` fill while on. The
+  choices are kept in shared state (`git-workbench.diffSplit`,
+  `git-workbench.diffWrap`), so every copy of the mod and every later diff
+  uses them.
 - **Diff**: 20px rows in a virtual list, `settings().font_family` or
   JetBrains Mono at 11px, horizontal and vertical scroll. Hunk lines (`@@`)
   have the `raised` fill and `dim` text. Other rows: a 30px right-aligned line
@@ -231,6 +233,12 @@ a refresh button in the header.
   16px lines (2px padding above and below, so a one-line row stays 20px), in
   GPUI's `list`, which measures each row. The line number stays at the top
   of its row.
+- **Side by side**: old lines on the left (old line numbers), new lines on
+  the right, split by a 1px `border` line. A run of removed lines pairs with
+  the added lines after it, row by row; the shorter side gets empty rows.
+  Context lines show on both sides. Hunk lines span both sides. Each side is
+  half the panel: without wrap, long lines are cut at the edge of their side
+  (no horizontal scroll); with wrap both sides of a row take the taller height.
 - The discard bar and the error note show under the diff too.
 
 **Repository editor** (the layers button, shown in place of the list):

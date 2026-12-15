@@ -49,9 +49,27 @@ function diffRows(lines) {
     if (marks.length < width || !/^[ +-]+$/.test(marks)) return { kind: "", text: line };
     const text = untab(line.slice(width)) || " ";
     if (marks.includes("-")) return { kind: "-", number: width === 1 ? old++ : undefined, text };
-    if (width === 1) old++;
-    return { kind: marks.includes("+") ? "+" : " ", number: next++, text };
+    const kind = marks.includes("+") ? "+" : " ";
+    // A context line of a plain diff keeps its old number too, for the left side of the split view.
+    return { kind, number: next++, old: width === 1 && kind === " " ? old++ : undefined, text };
   });
+}
+
+// Rows of the side-by-side view: { kind: "@" or "", text } across both sides, or { left, right }.
+// A run of removed lines pairs up with the added lines after it, row by row; the shorter side gets
+// empty rows. Context lines show on both sides, with their old and new numbers.
+function splitRows(rows) {
+  const out = [];
+  for (let i = 0; i < rows.length;) {
+    const row = rows[i];
+    if (row.kind === " ") { out.push({ left: { kind: " ", number: row.old, text: row.text }, right: row }); i++; continue; }
+    if (row.kind !== "-" && row.kind !== "+") { out.push(row); i++; continue; }
+    const del = [], add = [];
+    while (rows[i]?.kind === "-") del.push(rows[i++]);
+    while (rows[i]?.kind === "+") add.push(rows[i++]);
+    for (let j = 0; j < Math.max(del.length, add.length); j++) out.push({ left: del[j] ?? null, right: add[j] ?? null });
+  }
+  return out;
 }
 
 // Paths
@@ -238,8 +256,8 @@ function menuView() {
 // { role: "branches", repo, on, name }. Type to filter, ↑/↓ and Enter to pick, Esc to close.
 // It runs git switch itself, then bumps SWITCHED so the panel refreshes at once (remote machines have no folder watch).
 const SWITCHED = "git-workbench.switched", PICK_ROW = 28;
-// Line wrap in the diff view, on or off for every copy of the mod.
-const WRAP = "git-workbench.diffWrap";
+// Line wrap and the side-by-side view in the diff, on or off for every copy of the mod.
+const WRAP = "git-workbench.diffWrap", SPLIT = "git-workbench.diffSplit";
 const REF_FORMAT = "--format=%(HEAD)%1f%(refname)%1f%(refname:short)%1f%(objectname:short)";
 class BranchPicker {
   constructor(cx) {
@@ -360,7 +378,7 @@ export default class GitWorkbench extends View {
     if (props()?.role === "menu") { this.menu = true; return; }
     if (props()?.role === "branches") { this.picker = new BranchPicker(cx); return; }
     this.switched = shared(SWITCHED);
-    this.repos = []; this.rows = []; this.diffWidth = 0;
+    this.repos = []; this.rows = []; this.split = []; this.diffWidth = 0;
     this.collapsed = new Set();
     this.open = null; this.selected = null; this.editing = false;
     // History: which commits show their files, those files (by repo and sha), and how many commits per repo.
@@ -593,6 +611,8 @@ export default class GitWorkbench extends View {
 
   setLines(lines) {
     this.rows = diffRows(lines);
+    // A conflicted file's combined diff ("@@@", one marker column per parent) has no old and new side.
+    this.split = this.rows.some((row) => row.kind === "@" && row.text.startsWith("@@@")) ? null : splitRows(this.rows);
     this.diffWidth = Math.max(300, ...this.rows.map(row => (row.text.length + 1) * 7 + 50));
   }
 
@@ -1018,11 +1038,14 @@ export default class GitWorkbench extends View {
         .when(staged, (e) => e.child(this.iconButton("diff-unstage", "minus", t, (cx) => this.unstage(repo, [file], cx))))
         .when(!staged && !file.conflict && !file.nestedRepo && !file.old, (e) => e.child(this.iconButton("diff-discard", "undo-2", t, (cx) => this.askDiscard(repo, [file], basename(file.path), cx))))
         .when(!staged && !file.conflict, (e) => e.child(this.iconButton("diff-stage", "plus", t, (cx) => this.stage(repo, [file], cx)))))
+      .when(Boolean(this.split), (e) => e.child(this.iconButton("diff-split", "columns-2", t, (cx) => { setShared(SPLIT, !this.splitOn()); cx.notify(); })
+        .tooltip(this.splitOn() ? "Inline view" : "Side by side view").when(this.splitOn(), (e) => e.bg(t.selected))))
       .child(this.iconButton("diff-wrap", "text-wrap", t, (cx) => { setShared(WRAP, !this.wrap()); cx.notify(); })
         .tooltip(this.wrap() ? "Do not wrap lines" : "Wrap lines").when(this.wrap(), (e) => e.bg(t.selected)));
   }
 
   wrap() { return shared(WRAP) === true; }
+  splitOn() { return shared(SPLIT) === true; }
 
   // A bare panel (the layout block's props.bare) has no border, corners or background of its own,
   // so the layout's surface shows through, like the shipped Files and Changes panels.
@@ -1039,13 +1062,29 @@ export default class GitWorkbench extends View {
   title(el) { return this.bare() ? el.font_medium() : el.font_semibold(); }
 
   // Without wrap a row is one 20 pt line. With wrap it grows by 20 pt lines, as many as its text needs.
-  diffRow({ kind, number, text }, t, wrap) {
-    const fit = (e) => wrap ? e.min_h(20).py(2).line_height("16px").whitespace_normal() : e.h(20).truncate();
-    if (kind === "@") return fit(div().w_full().px(12).flex_none().bg(t.raised).text_color(t.dim)).child(text);
-    return h_flex().w_full().flex_none().gap(10).when(wrap, (e) => e.items_start()).when(!wrap, (e) => e.h(20))
+  diffRow(row, t, wrap) {
+    if (row.kind === "@") return this.fit(div().w_full().px(12).flex_none().bg(t.raised).text_color(t.dim), wrap).child(row.text);
+    return this.diffLine(row, t, wrap).w_full().flex_none();
+  }
+
+  fit(e, wrap) { return wrap ? e.min_h(20).py(2).line_height("16px").whitespace_normal() : e.h(20).truncate(); }
+
+  // One line of the diff: its number and its text, on the fill of its kind.
+  diffLine({ kind, number, text }, t, wrap) {
+    return h_flex().gap(10).when(wrap, (e) => e.items_start()).when(!wrap, (e) => e.h(20))
       .when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
-      .child(fit(div().w(30).flex_none().text_right().text_color(t.dim)).child(number === undefined ? "" : String(number)))
-      .child(fit(div().flex_1().min_w(0)).when(wrap, (e) => e.pr(8)).child(text));
+      .child(this.fit(div().w(30).flex_none().text_right().text_color(t.dim), wrap).child(number === undefined ? "" : String(number)))
+      .child(this.fit(div().flex_1().min_w(0), wrap).when(wrap, (e) => e.pr(8)).child(text));
+  }
+
+  // A row of the side-by-side view: the old line on the left, the new line on the right, split by a 1 pt line.
+  // With wrap both sides take the height of the taller one.
+  splitRow(row, t, wrap) {
+    if (!("left" in row)) return this.diffRow(row, t, wrap);
+    const side = (line) => line ? this.diffLine(line, t, wrap).flex_1().min_w(0) : div().flex_1().min_w(0);
+    return h_flex().w_full().flex_none().when(wrap, (e) => e.items_stretch()).when(!wrap, (e) => e.h(20))
+      .child(side(row.left))
+      .child(side(row.right).border_l(1).border_color(t.border));
   }
 
   render(cx) {
@@ -1068,18 +1107,24 @@ export default class GitWorkbench extends View {
     // A pull request click shows its detail in place of the list; back returns to the list.
     if (this.view === "prs" && this.prs.detail) return foot(card.child(this.prs.header(t)).child(this.prs.body(t)));
     // A file click shows its diff in place of the list, like the Files view; back returns to the list.
-    if (this.open) return foot(card
-      .child(this.diffHeader(t))
-      .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(11)
-        // With wrap, rows have different heights: GPUI's list measures each one, and there is no horizontal scroll.
-        .when(this.wrap(), (e) => e
-          .child(measuredList("changes-diff-wrap", this.rows.length, (i) => String(i), (i) => this.diffRow(this.rows[i], t, true)).size_full())
-          .child(Scrollbar.vertical("changes-diff-wrap").absolute().inset_0()))
-        .when(!this.wrap(), (e) => e
-          .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
-            .child(div().w_full().min_w(this.diffWidth).h_full().child(v_virtual_list("changes-diff", this.rows.length, 20, (i) => String(i),
-              (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, false))).size_full())))
-          .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0()))));
+    if (this.open) {
+      // Side by side: each side is half the panel. Without wrap, long lines are cut at the edge of their side.
+      const split = this.splitOn() && Boolean(this.split), rows = split ? this.split : this.rows;
+      const id = split ? "changes-diff-split" : "changes-diff", width = split ? 0 : this.diffWidth;
+      const draw = (row, wrap) => split ? this.splitRow(row, t, wrap) : this.diffRow(row, t, wrap);
+      return foot(card
+        .child(this.diffHeader(t))
+        .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(11)
+          // With wrap, rows have different heights: GPUI's list measures each one, and there is no horizontal scroll.
+          .when(this.wrap(), (e) => e
+            .child(measuredList(id + "-wrap", rows.length, (i) => String(i), (i) => draw(rows[i], true)).size_full())
+            .child(Scrollbar.vertical(id + "-wrap").absolute().inset_0()))
+          .when(!this.wrap(), (e) => e
+            .child(div().id(id + "-x").size_full().overflow_x_scrollbar()
+              .child(div().w_full().min_w(width).h_full().child(v_virtual_list(id, rows.length, 20, (i) => String(i),
+                (range) => rows.slice(range.start, range.end).map((row) => draw(row, false))).size_full())))
+            .child(Scrollbar.vertical(id).viewport_from_layout().absolute().inset_0()))));
+    }
     const files = this.repos.flatMap(r => [...r.staged, ...r.changes]);
     const add = files.reduce((n, f) => n + (f.add || 0), 0), del = files.reduce((n, f) => n + (f.del || 0), 0);
     const out = [];
