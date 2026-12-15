@@ -146,7 +146,23 @@ a refresh button in the header.
   GitHub's merge box: a glyph, a title and one line ("Merge conflicts" /
   "Resolve the merge conflicts before this can merge.", or "Draft", "Review
   required", "Blocked by a rule", "Branch is behind", "Checking"); a second
-  blocker adds a line under a thin rule. With no blocker and nothing wrong,
+  blocker adds a line under a thin rule. By the "Merge conflicts" title, a
+  split button (24px, outlined) like Merge: "Resolve with agent" runs the
+  first conflict skill found, else the plain prompt; ▾ opens a menu under the
+  band's lines, the first entry checked: each skill with "conflict" in its
+  folder name, from the repo's `.claude/skills` then `~/.claude/skills` (its
+  `name:` from SKILL.md, shown as `/name`; the same name once), then "Plain
+  prompt". The skills are read once per repo, when a pull request with
+  conflicts shows; the button is dim until then. A run checks out the pull
+  request's branch with `gh pr checkout <n>` (only from a clean tracked tree,
+  else a note asks to commit or stash; nothing when already on it), then starts
+  `claude` without a pane with `hc run --bg --json --cwd <repo>` (`--on` for
+  another machine) and the task `/<skill> <base>`, or a plain prompt, and
+  opens Herdr's `terminal.peek` on it, like a sub-agent in the sidebar: Keep
+  as tab gives it a tab, close leaves it running. Its parent is the focused
+  terminal (else the focused tab's first), with `--outlive-parent
+  --no-notify`, so Keep puts it in that space. The plain prompt: merge `origin/<base>`, regenerate built
+  files, stop and ask on unclear source conflicts, commit, do not push. With no blocker and nothing wrong,
   a green "Ready to merge" band; with no blocker but checks or a review
   missing, no band, because the grid shows them. Then a grid of three
   columns, CHECKS, REVIEW and RISK, each with a 10px label, a value and a
@@ -296,7 +312,9 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
   PRs (only while it shows, `gh` with prompts and colors off): `pr list --state open|closed --json …`,
   `repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed`, `pr view <n> --json …`,
   `api graphql` for the commit statuses of the pull request's last 50 commits (owner and name from its link; the status descriptions, the devkit review and its risk),
-  and `pr merge <n> --merge|--squash|--rebase --match-head-commit <sha>`. The description uses
+  and `pr merge <n> --merge|--squash|--rebase --match-head-commit <sha>`. Resolve with agent: `sh -c` listing
+  `<repo>/.claude/skills/*conflict*` and `~/.claude/skills/*conflict*` with a SKILL.md, `git branch --show-current`,
+  `git status --porcelain --untracked-files=no`, `gh pr checkout <n>`, `hc run`, `terminal.peek`. The description uses
   gpui-base's `TextView.markdown`.
 - It works in a layout block (for example in place of the shipped `changes`
   in the right panel stack) or as a pane or tab.

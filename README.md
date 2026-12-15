@@ -11,7 +11,7 @@ A Changes panel for the [Herdr](https://herdr.dev) desktop app that shows
 - Hover a file, a folder or a group to stage (+), unstage (−) or discard (↶) it. Discard asks first.
 - Click a file to see its diff in the full panel, like the Files view; ← goes back. Stage, unstage or discard from there too.
 - A History tab shows a commit graph of all branches, remote branches and tags, like the Git Graph extension for VS Code, with a colored circle of initials for each author. Click a commit to see its files, and a file to see its diff.
-- A PRs tab lists each repository's pull requests on GitHub: Open (with drafts), Merged and Closed, with the author, the age, the risk and a red, amber or green mark for whether an open one is ready. Click one to see why, its checks (hover for the list), the review and the risk, then the description, and merge it: pick a merge commit (the default), squash or rebase, then confirm. Click its number or a branch to copy it. Right-click the number or a branch to copy its link or open it on GitHub, where the comments and files are, or the number to copy the title. It needs the GitHub CLI (`gh`), signed in.
+- A PRs tab lists each repository's pull requests on GitHub: Open (with drafts), Merged and Closed, with the author, the age, the risk and a red, amber or green mark for whether an open one is ready. Click one to see why, its checks (hover for the list), the review and the risk, then the description, and merge it: pick a merge commit (the default), squash or rebase, then confirm. A pull request with merge conflicts has a **Resolve with agent** button: it runs the first skill with "conflict" in its name (from the repository's `.claude/skills`, then `~/.claude/skills`), or a plain prompt when there is none; ▾ picks another. `claude` starts on the pull request's branch in a peek over the tab, like a sub-agent in Herdr's sidebar: **Keep as tab** keeps it, close leaves it running under the focused agent. Click its number or a branch to copy it. Right-click the number or a branch to copy its link or open it on GitHub, where the comments and files are, or the number to copy the title. It needs the GitHub CLI (`gh`), signed in.
 - Right-click a file to copy its name or its path in the repository, a commit to copy its short SHA, or a repository to copy its branch name.
 - You choose the repositories for each project. The default is the repository of the focused terminal.
 
@@ -55,7 +55,7 @@ per project in Herdr's shared state.
 ## What it runs
 
 The mod runs `git` on your machine (status, diff, rev-parse, branch,
-rev-list, add, restore, rm --cached and clean). It reads files only inside the selected repositories. It
+rev-list, add, restore, rm --cached and clean). It reads files only inside the selected repositories, and lists the `*conflict*` folders in their `.claude/skills` and in `~/.claude/skills` when a pull request with conflicts shows. It
 uses the network only when you click to sync (`git pull`, `git push`). It does not fetch on a timer, so the ↑/↓ counts are
 as of your last fetch or sync.
 

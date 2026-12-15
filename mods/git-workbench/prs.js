@@ -5,7 +5,7 @@
 // click (refresh, load more, a pull request, merge). There is no timer.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, TextView } from "gpui-base";
-import { exec, notify } from "herdr";
+import { exec, hc, notify, focused, panes, terminals, run as herdrRun } from "herdr";
 
 // No prompts, pager, colors or update notes: there is no terminal to show them.
 const GH_ENV = ["GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_PAGER=cat", "NO_COLOR=1", "CLICOLOR=0"];
@@ -32,6 +32,29 @@ const METHODS = [
 ];
 const FAILED = new Set(["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
 const PASSED = new Set(["SUCCESS", "NEUTRAL", "SKIPPED", "STALE"]);
+// The skills the Resolve with agent menu offers: any skill with "conflict" in its folder name, in the
+// repo's .claude/skills, then in ~/.claude/skills, on the repo's machine. One line each: its name (from
+// SKILL.md), a tab, its folder.
+const SKILL_SCAN = 'for d in "$1"/.claude/skills/*conflict* "$HOME"/.claude/skills/*conflict*; do '
+  + '[ -f "$d/SKILL.md" ] || continue; n=$(sed -n "s/^name:[[:space:]]*//p" "$d/SKILL.md" | head -n 1); '
+  + 'printf "%s\\t%s\\n" "${n:-${d##*/}}" "$d"; done; true';
+// The agent Resolve with agent runs.
+const AGENT = ["claude"];
+
+// The parent for the resolving agent: the focused terminal, else the first terminal in the focused tab,
+// when it is on the repo's machine. Herdr's Keep as tab puts a sub-agent in its parent's space; with no
+// parent it goes to the first space. The address is the one that machine's core knows (no machine prefix).
+function resolveParent(on) {
+  const f = focused();
+  const t = f?.terminal ?? panes().find((p) => p.tab === f?.tab && p.terminal)?.terminal ?? null;
+  if (!t) return null;
+  const i = t.indexOf("/"), machine = i < 0 ? null : t.slice(0, i);
+  return machine === (on ?? null) ? t.slice(i + 1) : null;
+}
+// The first message when no skill is picked.
+const resolvePrompt = (p) => "Merge origin/" + p.baseRefName + " into this branch (" + p.headRefName + ", pull request #" + p.number + ") and resolve the merge conflicts. "
+  + "Fetch first. Keep what both sides meant. For generated or built files, take either side and regenerate them instead of merging by hand. "
+  + "When a conflict in source code is unclear, stop and ask me. Run the tests if there are any. Commit the merge, but do not push.";
 // A description longer than this starts folded.
 const LONG_BODY = 600;
 
@@ -165,6 +188,9 @@ export class PullRequests {
     this.pending = null;      // a merge waiting for a yes: { repo, pr, method }
     this.acting = false;
     this.retry = false;       // the next ensure() reads again the repos that failed
+    this.skills = new Map();  // repo path -> { list } for the Resolve with agent menu; list is null while read
+    this.resolveMenu = false; // the Resolve with agent menu is open
+    this.resolving = false;
   }
 
   entry(repo) { return this.repos.get(repo.path); }
@@ -284,7 +310,7 @@ export class PullRequests {
   // The detail view, in place of the list. It shows the list's data at once, then the details.
   open(repo, pr, cx) {
     this.detail = { repo: repo.path, number: pr.number, pr, data: null, statuses: null, review: undefined, statusError: null, loading: true, error: null, full: false, checks: false };
-    this.pending = null; this.menu = false; this.wb.note = null;
+    this.pending = null; this.menu = false; this.resolveMenu = false; this.wb.note = null;
     this.fetch(this.detail, cx);
     cx.notify();
   }
@@ -298,6 +324,7 @@ export class PullRequests {
         const data = JSON.parse(await gh(["pr", "view", String(d.number), "--json", DETAIL_FIELDS], d.repo, this.wb.on, { cx }));
         if (this.detail !== d) return;
         d.data = data; d.pr = { ...d.pr, ...data };
+        if (data.mergeable === "CONFLICTING" || data.mergeStateStatus === "DIRTY") this.loadSkills(d.repo, cx);
         cx.notify();
         // The owner and the name come from the link: GraphQL fields take no {owner} placeholder.
         const [, owner, name] = /github\.com\/([^/]+)\/([^/]+)\/pull\//.exec(d.pr.url ?? "") ?? [];
@@ -314,7 +341,7 @@ export class PullRequests {
     });
   }
 
-  back(cx) { this.detail = null; this.pending = null; this.menu = false; cx.notify(); }
+  back(cx) { this.detail = null; this.pending = null; this.menu = false; this.resolveMenu = false; cx.notify(); }
 
   header(t) {
     const wb = this.wb, d = this.detail;
@@ -399,14 +426,18 @@ export class PullRequests {
     let blocks = v.reasons.filter(r => r[3]);
     if (!v.can && !blocks.length) blocks = [["", "", "red", ["Cannot merge yet", "GitHub does not allow the merge yet: see the checks and the review."]]];
     const head = blocks[0] ?? (v.level === "green" ? ["", "", "green", ["Ready to merge", "Nothing stands in the way."]] : null);
-    const hc = head && LEVEL_COLOR[head[2]](t);
+    const hc = head && LEVEL_COLOR[head[2]](t), conflict = head?.[0] === "Conflicts";
     const band = head && h_flex().gap(8).items_start().px(10).py(9).bg(hc + "1a").border_b(1).border_color(line)
       .child(div().w(14).flex_none().text_size(14).font_semibold().text_color(hc).child(LEVEL_GLYPH[head[2]]))
       .child(v_flex().flex_1().min_w(0).gap(3)
-        .child(div().text_size(13).font_semibold().text_color(hc).child(head[3][0]))
+        // Conflicts sort first among the blockers, so their button sits by the title.
+        .child(h_flex().gap(8).items_center()
+          .child(div().flex_1().min_w(0).text_size(13).font_semibold().text_color(hc).child(head[3][0]))
+          .when(conflict, (e) => e.child(this.resolveButton(d, t))))
         .child(div().text_size(11.5).text_color(t.muted).child(head[3][1]))
         .children(blocks.slice(1).map((r) => div().mt(3).pt(4).border_t(1).border_color(hc + "40")
-          .text_size(11.5).text_color(t.muted).child(r[3][0] + ": " + r[3][1]))));
+          .text_size(11.5).text_color(t.muted).child(r[3][0] + ": " + r[3][1])))
+        .when(conflict && this.resolveMenu, (e) => e.child(this.resolveMenuList(d, t))));
     // Checks.
     const ck = !n.total ? ["amber", "None", "Not verified"]
       : n.fail ? ["red", n.fail + " failed", "of " + n.total]
@@ -460,6 +491,86 @@ export class PullRequests {
       .child(grid)
       .when(d.checks && items.length > 0, (e) => e.child(v_flex().py(3).border_t(1).border_color(line).children(items.map(checkRow))))
       .child(div().px(10).py(9).border_t(1).border_color(line).child(this.mergeButton(d, v.can, t)));
+  }
+
+  // By the conflict's title, a split button like Merge: the left part runs the first skill found (the
+  // repo's before the home folder's), else the plain prompt; the ▾ part opens the menu to pick.
+  resolveButton(d, t) {
+    const s = this.skills.get(d.repo), busy = this.resolving || d.loading || !s?.list;
+    const first = s?.list?.[0] ?? null;
+    // The background sits on the wrapper: t.hover is see-through, so on the part itself the red band showed through.
+    const part = (id) => div().id(id).h(24).flex().flex_none().items_center().border_1().border_color(t.border).text_size(12)
+      .when(busy, (e) => e.opacity(0.45))
+      .when(!busy, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)));
+    return h_flex().flex_none().gap(0).items_center().rounded(6).bg(t.background)
+      .child(part("pr-resolve").px(9).rounded_l(6)
+        .tooltip(!s?.list ? "Looking for conflict skills…" : "Peek at " + AGENT[0] + " on " + d.pr.headRefName + " and run "
+          + (first ? "/" + first.name + " " + d.pr.baseRefName : "a plain prompt: no conflict skill found"))
+        .when(!busy, (e) => e.on_click((_e, cx) => { cx.stop_propagation(); this.resolve(d, first, cx); }))
+        .child(this.resolving ? "Opening…" : "Resolve with agent"))
+      .child(part("pr-resolve-pick").px(6).rounded_r(6).border_l(0).text_color(t.dim).tooltip("Pick a skill or the plain prompt")
+        .when(!busy, (e) => e.on_click((_e, cx) => { cx.stop_propagation(); this.resolveMenu = !this.resolveMenu; this.menu = false; cx.notify(); }))
+        .child("▾"));
+  }
+
+  // The ▾ menu, under the band's lines: each conflict skill, then the plain prompt. The first is checked:
+  // it is what the button runs.
+  resolveMenuList(d, t) {
+    const list = this.skills.get(d.repo)?.list ?? [];
+    const item = (id, label, sub, tip, checked, onClick) => h_flex().id(id).px(6).py(4).gap(6).items_center().rounded(4).cursor_pointer()
+      .hover((s) => s.bg(t.hover)).tooltip(tip).on_click((_e, cx) => onClick(cx))
+      .child(div().w(12).flex_none().text_size(12).text_color(t.ansi2).child(checked ? "✓" : ""))
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().text_size(12).child(label))
+        .child(div().truncate().text_size(10.5).text_color(t.dim).child(sub)));
+    return v_flex().mt(4).w(280).p(4).rounded(6).border_1().border_color(t.border).bg(t.popover)
+      .children(list.map((k, i) => item("pr-resolve-skill-" + i, "/" + k.name, "skill · " + k.dir, k.dir, i === 0, (cx) => this.resolve(d, k, cx))))
+      .child(item("pr-resolve-plain", "Plain prompt", "merge " + d.pr.baseRefName + ", no skill", resolvePrompt(d.pr), !list.length, (cx) => this.resolve(d, null, cx)));
+  }
+
+  // Reads a repo's conflict skills once, when a pull request with conflicts shows.
+  loadSkills(repo, cx) {
+    if (this.skills.has(repo)) return;
+    const s = { list: null };
+    this.skills.set(repo, s);
+    cx.spawn(async (cx) => {
+      const r = await exec("sh", ["-c", SKILL_SCAN, "sh", repo], { on: this.wb.on }).catch(() => ({ stdout: "" }));
+      const seen = new Set();
+      s.list = (r.stdout ?? "").split("\n").filter(Boolean)
+        .map((line) => { const [name, dir] = line.split("\t"); return { name: name.trim().replace(/^["']|["']$/g, ""), dir }; })
+        .filter((k) => k.name && !seen.has(k.name) && seen.add(k.name));
+      cx.notify();
+    });
+  }
+
+  // Checks out the pull request's branch (only from a clean tree), then starts the agent there without a pane
+  // and peeks at it, like a sub-agent in Herdr's sidebar: Keep as tab gives it a tab, close leaves it running.
+  // A skill gets the base branch as its argument; without one the agent gets the plain prompt.
+  resolve(d, skill, cx) {
+    const p = d.pr, repo = d.repo, on = this.wb.on;
+    this.resolveMenu = false; this.resolving = true; this.wb.note = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const git = (args) => exec("git", args, { cwd: repo, on });
+        if ((await git(["branch", "--show-current"])).stdout.trim() !== p.headRefName) {
+          if ((await git(["status", "--porcelain", "--untracked-files=no"])).stdout.trim())
+            throw new Error("Commit or stash your changes first: the agent needs " + p.headRefName + " checked out");
+          await gh(["pr", "checkout", String(p.number)], repo, on, { timeout: 120000 });
+          this.wb.refresh(cx);
+        }
+        const task = skill ? "/" + skill.name + " " + p.baseRefName : resolvePrompt(p);
+        const parent = resolveParent(on);
+        const r = await hc(["run", "--bg", "--json", "--cwd", repo, ...(on ? ["--on", on] : []),
+          ...(parent ? ["--parent", parent, "--outlive-parent", "--no-notify"] : ["--no-parent"]), "--", ...AGENT, task]);
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout || "hc run failed").trim().slice(0, 300));
+        const raw = JSON.parse(r.stdout).address, address = on && !raw.includes("/") ? on + "/" + raw : raw;
+        // The app hears of a new terminal a moment after hc returns; a peek before that fails.
+        for (let i = 0; i < 25 && !terminals().some((k) => k.address === address); i++) await cx.sleep(200);
+        herdrRun("terminal.peek", { terminal: address });
+      } catch (e) { this.wb.note = "#" + p.number + ": " + String(e?.message ?? e); }
+      finally { this.resolving = false; cx.notify(); }
+    });
   }
 
   // The methods the repo allows. The picked one, else a merge commit, else the first allowed.
