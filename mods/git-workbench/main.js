@@ -377,6 +377,8 @@ export default class GitWorkbench extends View {
   init(_props, cx) {
     if (props()?.role === "menu") { this.menu = true; return; }
     if (props()?.role === "branches") { this.picker = new BranchPicker(cx); return; }
+    // The diff in a dialog over the window: the lines the panel had loaded, with the same view buttons.
+    if (props()?.role === "diff") { this.popover = props(); this.setLines(this.popover.lines ?? []); return; }
     this.switched = shared(SWITCHED);
     this.repos = []; this.rows = []; this.split = []; this.diffWidth = 0;
     this.collapsed = new Set();
@@ -610,7 +612,7 @@ export default class GitWorkbench extends View {
   setOpen(sel) { this.open = sel; this.setLines([]); }
 
   setLines(lines) {
-    this.rows = diffRows(lines);
+    this.lines = lines; this.rows = diffRows(lines);
     // A conflicted file's combined diff ("@@@", one marker column per parent) has no old and new side.
     this.split = this.rows.some((row) => row.kind === "@" && row.text.startsWith("@@@")) ? null : splitRows(this.rows);
     this.diffWidth = Math.max(300, ...this.rows.map(row => (row.text.length + 1) * 7 + 50));
@@ -1038,10 +1040,56 @@ export default class GitWorkbench extends View {
         .when(staged, (e) => e.child(this.iconButton("diff-unstage", "minus", t, (cx) => this.unstage(repo, [file], cx))))
         .when(!staged && !file.conflict && !file.nestedRepo && !file.old, (e) => e.child(this.iconButton("diff-discard", "undo-2", t, (cx) => this.askDiscard(repo, [file], basename(file.path), cx))))
         .when(!staged && !file.conflict, (e) => e.child(this.iconButton("diff-stage", "plus", t, (cx) => this.stage(repo, [file], cx)))))
-      .when(Boolean(this.split), (e) => e.child(this.iconButton("diff-split", "columns-2", t, (cx) => { setShared(SPLIT, !this.splitOn()); cx.notify(); })
-        .tooltip(this.splitOn() ? "Inline view" : "Side by side view").when(this.splitOn(), (e) => e.bg(t.selected))))
-      .child(this.iconButton("diff-wrap", "text-wrap", t, (cx) => { setShared(WRAP, !this.wrap()); cx.notify(); })
-        .tooltip(this.wrap() ? "Do not wrap lines" : "Wrap lines").when(this.wrap(), (e) => e.bg(t.selected)));
+      .children(this.viewButtons(t))
+      .child(this.iconButton("diff-popover", "maximize-2", t, () => this.openPopover({ title: commit ? "History" : "Changes", path, badge: commit ? commit.slice(0, 7) : staged ? "Staged" : "Unstaged", add, del: file?.del ?? 0 }))
+        .tooltip("Open in a popover"));
+  }
+
+  // Side by side (not for a combined diff) and wrap, on or off for every copy of the mod.
+  viewButtons(t) {
+    return [
+      ...(this.split ? [this.iconButton("diff-split", "columns-2", t, (cx) => { setShared(SPLIT, !this.splitOn()); cx.notify(); })
+        .tooltip(this.splitOn() ? "Inline view" : "Side by side view").when(this.splitOn(), (e) => e.bg(t.selected))] : []),
+      this.iconButton("diff-wrap", "text-wrap", t, (cx) => { setShared(WRAP, !this.wrap()); cx.notify(); })
+        .tooltip(this.wrap() ? "Do not wrap lines" : "Wrap lines").when(this.wrap(), (e) => e.bg(t.selected)),
+    ];
+  }
+
+  // A dialog at 90% of the window with this diff as it is now. It does not follow later changes. Esc closes it.
+  openPopover(info) {
+    openOverlay({ mod: "git-workbench", kind: "dialog", width: 0.9, height: 0.9, props: { role: "diff", lines: this.lines, ...info } });
+  }
+
+  popoverView(t) {
+    const { title, path, badge, add, del } = this.popover;
+    return v_flex().id("git-workbench-diff").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+      .child(this.headerRow(t)
+        .child(this.title(div().flex_none()).child(title))
+        .child(div().id("diff-path").flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).tooltip(path).child(path))
+        .child(div().flex_none().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(badge))
+        .when(add > 0, (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi2).child("+" + add)))
+        .when(del > 0, (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi1).child("−" + del)))
+        .children(this.viewButtons(t))
+        .child(this.iconButton("diff-close", "x", t, () => closeOverlay(this.popover.overlay)).tooltip("Close")))
+      .child(this.diffBody(t));
+  }
+
+  // The diff lines, inline or side by side, wrapped or not.
+  diffBody(t) {
+    // Side by side: each side is half the panel. Without wrap, long lines are cut at the edge of their side.
+    const split = this.splitOn() && Boolean(this.split), rows = split ? this.split : this.rows;
+    const id = split ? "changes-diff-split" : "changes-diff", width = split ? 0 : this.diffWidth;
+    const draw = (row, wrap) => split ? this.splitRow(row, t, wrap) : this.diffRow(row, t, wrap);
+    return div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(11)
+      // With wrap, rows have different heights: GPUI's list measures each one, and there is no horizontal scroll.
+      .when(this.wrap(), (e) => e
+        .child(measuredList(id + "-wrap", rows.length, (i) => String(i), (i) => draw(rows[i], true)).size_full())
+        .child(Scrollbar.vertical(id + "-wrap").absolute().inset_0()))
+      .when(!this.wrap(), (e) => e
+        .child(div().id(id + "-x").size_full().overflow_x_scrollbar()
+          .child(div().w_full().min_w(width).h_full().child(v_virtual_list(id, rows.length, 20, (i) => String(i),
+            (range) => rows.slice(range.start, range.end).map((row) => draw(row, false))).size_full())))
+        .child(Scrollbar.vertical(id).viewport_from_layout().absolute().inset_0()));
   }
 
   wrap() { return shared(WRAP) === true; }
@@ -1090,6 +1138,7 @@ export default class GitWorkbench extends View {
   render(cx) {
     if (this.menu) return menuView();
     if (this.picker) return this.picker.render(cx);
+    if (this.popover) return this.popoverView(theme());
     // A branch switch in the popup: refresh now, not at the next timer tick.
     const switched = shared(SWITCHED);
     if (switched !== this.switched) { this.switched = switched; if (!checking()) this.refresh(cx); }
@@ -1107,24 +1156,7 @@ export default class GitWorkbench extends View {
     // A pull request click shows its detail in place of the list; back returns to the list.
     if (this.view === "prs" && this.prs.detail) return foot(card.child(this.prs.header(t)).child(this.prs.body(t)));
     // A file click shows its diff in place of the list, like the Files view; back returns to the list.
-    if (this.open) {
-      // Side by side: each side is half the panel. Without wrap, long lines are cut at the edge of their side.
-      const split = this.splitOn() && Boolean(this.split), rows = split ? this.split : this.rows;
-      const id = split ? "changes-diff-split" : "changes-diff", width = split ? 0 : this.diffWidth;
-      const draw = (row, wrap) => split ? this.splitRow(row, t, wrap) : this.diffRow(row, t, wrap);
-      return foot(card
-        .child(this.diffHeader(t))
-        .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(11)
-          // With wrap, rows have different heights: GPUI's list measures each one, and there is no horizontal scroll.
-          .when(this.wrap(), (e) => e
-            .child(measuredList(id + "-wrap", rows.length, (i) => String(i), (i) => draw(rows[i], true)).size_full())
-            .child(Scrollbar.vertical(id + "-wrap").absolute().inset_0()))
-          .when(!this.wrap(), (e) => e
-            .child(div().id(id + "-x").size_full().overflow_x_scrollbar()
-              .child(div().w_full().min_w(width).h_full().child(v_virtual_list(id, rows.length, 20, (i) => String(i),
-                (range) => rows.slice(range.start, range.end).map((row) => draw(row, false))).size_full())))
-            .child(Scrollbar.vertical(id).viewport_from_layout().absolute().inset_0()))));
-    }
+    if (this.open) return foot(card.child(this.diffHeader(t)).child(this.diffBody(t)));
     const files = this.repos.flatMap(r => [...r.staged, ...r.changes]);
     const add = files.reduce((n, f) => n + (f.add || 0), 0), del = files.reduce((n, f) => n + (f.del || 0), 0);
     const out = [];

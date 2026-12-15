@@ -219,11 +219,16 @@ a refresh button in the header.
   commit's file, its 7-character hash); `+N`/`−N`; then 20px buttons for
   this file: − on staged; discard and + on unstaged; none for a commit.
   Then a 20px Lucide columns-2 button (tooltip "Side by side view"), left
-  out for a conflicted file's combined diff. Last, a 20px Lucide text-wrap
+  out for a conflicted file's combined diff. Then a 20px Lucide text-wrap
   button (tooltip "Wrap lines"). Each has the `selected` fill while on. The
   choices are kept in shared state (`git-workbench.diffSplit`,
   `git-workbench.diffWrap`), so every copy of the mod and every later diff
-  uses them.
+  uses them. Last, a 20px Lucide maximize-2 button (tooltip "Open in a
+  popover").
+- **Popover**: a dialog at 90% of the window (dims it, Esc closes) with the
+  diff as loaded when opened; it does not follow later changes. Its header:
+  "Changes" or "History", the path, the badge, `+N`/`−N`, the side-by-side
+  and wrap buttons, and a Lucide x to close. No stage or discard buttons.
 - **Diff**: 20px rows in a virtual list, `settings().font_family` or
   JetBrains Mono at 11px, horizontal and vertical scroll. Hunk lines (`@@`)
   have the `raised` fill and `dim` text. Other rows: a 30px right-aligned line
