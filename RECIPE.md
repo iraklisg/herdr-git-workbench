@@ -85,8 +85,18 @@ newest first (`--date-order`), with "Load more commits" (+50).
   radius 8px, max 110px: the checked-out branch in
   `accent`/`accent_foreground`, others `raised`/`muted`, "tag: " and
   "HEAD -> " dropped, `*/HEAD` left out, "+N" for more), the subject
-  (truncated), and the age ("now", "5m", "3h", "2d", "1w", "4mo", "1y";
-  11px, `dim`). Tooltip: short hash · author · local date and time
+  (truncated; `dim` at alpha `99` for a merge; your commits, by the email from `git
+  config user.email`, case aside, or `user.name` when no email is set, have
+  a 5px dot in `foreground` before it: the UI font
+  draws every weight alike, so bold does not show), the author's avatar, and the age ("now", "5m", "3h", "2d",
+  "1w", "4mo", "1y"; 11px, `dim`). The avatar is a 16px circle with the
+  author's initials (8.5px semibold) in the author's color, on a pale tint
+  of it (the color at alpha `33`): two words give the first
+  letter of each ("Iraklis Georgas" → IG), one word its first two letters
+  ("iraklisg" → IR). Its color is a hash of the email into `accent` and
+  `ansi1`..`ansi6`, so an author keeps one color. A bot (`[bot]` in the name
+  or the email) has a `raised` circle with Lucide's bot icon in `muted`.
+  Tooltip: short hash · author <email> · local date and time
   (· merge), the subject, and all refs.
 - **A click on a commit** shows its changed files under it, as the same tree
   as Changes (marks, counts, renames), with the graph lanes running through
@@ -243,7 +253,7 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
 ## Built from
 
 - One mod, `mods/git-workbench/`: `main.js`, `prs.js` (the PRs view), `mod.json`
-  (`{"place": "right", "size": 368}`), `icons/` (Lucide: book-marked,
+  (`{"place": "right", "size": 368}`), `icons/` (Lucide: book-marked, bot,
   chevron-down, chevron-right, cloud-upload, copy, external-link, folder, git-branch, git-merge,
   git-pull-request, git-pull-request-closed, git-pull-request-draft, layers, minus, plus, refresh-cw, undo-2, x).
 - gpui-kit: `View`, `div`, `svg`, `PathBuilder` (with `window.paint_path`); gpui-base: `v_flex`, `h_flex`,
@@ -264,7 +274,9 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
   `rev-parse --verify -q HEAD`, `branch --show-current`,
   `diff [--cached] --numstat -z`,
   `rev-list --left-right --count @{upstream}...HEAD`, `rev-parse --show-toplevel`.
-  History (only while it shows): `log --format=%H%x1f%h%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s%x1e --date-order -n 51 --branches --remotes --tags HEAD --`;
+  History (only while it shows): `config user.email` and `config user.name`
+  (your commits: the email matches, case aside, or the name when no email is
+  set); `log --format=%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1e --date-order -n 51 --branches --remotes --tags HEAD --`;
   a commit's files: `diff -M --name-status -z <parent> <sha>` and
   `diff -M --numstat -z <parent> <sha>`, with `hash-object -t tree /dev/null`
   as the parent of a first commit; its file diff: `diff <parent> <sha> -- <path>`.

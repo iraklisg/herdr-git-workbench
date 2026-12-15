@@ -95,16 +95,29 @@ function parseNumstat(text, into) {
 }
 
 // History. git log fields are split by \x1f, records by \x1e.
-const LOG_FORMAT = "--format=%H%x1f%h%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s%x1e", COMMITS = 50;
+const LOG_FORMAT = "--format=%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1e", COMMITS = 50;
 function parseLog(text) {
   return text.split("\x1e").map(s => s.replace(/^\n/, "")).filter(Boolean).map((rec) => {
-    const [sha, short, parents, author, at, refs, ...subject] = rec.split("\x1f");
+    const [sha, short, parents, author, email, at, refs, ...subject] = rec.split("\x1f");
     const all = refs ? refs.split(", ") : [];
     // Remote HEAD pointers (origin/HEAD) and a detached "HEAD" say nothing new; the rest show as badges.
     const names = all.filter(r => r && !/(^|\/)HEAD$/.test(r));
     const head = all.some(r => r === "HEAD" || r.startsWith("HEAD -> "));
-    return { sha, short, parents: parents ? parents.split(" ") : [], author, at: Number(at), refs: names, head, subject: subject.join("\x1f") };
+    return { sha, short, parents: parents ? parents.split(" ") : [], author, email, at: Number(at), refs: names, head, subject: subject.join("\x1f") };
   });
+}
+
+// An author's initials, for the History avatar: "Iraklis Georgas" is IG, one word such as "iraklisg" is IR.
+function initials(name) {
+  const words = name.replace(/\[bot\]$/, "").split(/[\s._-]+/).filter(w => /^\p{L}/u.test(w));
+  if (!words.length) return "?";
+  return (words.length > 1 ? [...words[0]][0] + [...words[words.length - 1]][0] : [...words[0]].slice(0, 2).join("")).toUpperCase();
+}
+// The same author has the same color on every row and in every repo (see authorColor).
+function hashOf(text) {
+  let h = 0;
+  for (const ch of text.toLowerCase()) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return h;
 }
 // The commit graph, as in the Git Graph extension for VS Code. Each lane holds the sha that it waits for (its
 // next commit down), and a freed lane is used again. For each commit: its lane, the lanes at the top of its row,
@@ -478,14 +491,17 @@ export default class GitWorkbench extends View {
   }
 
   // The last commits of all branches, remote branches and tags, newest first (like Git Graph's date order),
-  // with the graph lanes. Stashes are not part of it.
+  // with the graph lanes. Stashes are not part of it. me is who you are in this repo (git config), to find your commits.
   async readHistory(repo) {
     const limit = this.limits.get(repo.path) ?? COMMITS;
-    const log = await exec("git", [...READ, "log", LOG_FORMAT, "--date-order", "-n", String(limit + 1), "--branches", "--remotes", "--tags", "HEAD", "--"], { cwd: repo.path, on: this.on });
+    const config = (key) => exec("git", [...READ, "config", key], { cwd: repo.path, on: this.on }).then(r => r.code === 0 ? r.stdout.trim() : "", () => "");
+    const [log, email, name] = await Promise.all([
+      exec("git", [...READ, "log", LOG_FORMAT, "--date-order", "-n", String(limit + 1), "--branches", "--remotes", "--tags", "HEAD", "--"], { cwd: repo.path, on: this.on }),
+      config("user.email"), config("user.name")]);
     if (log.code !== 0) throw new Error(log.stderr.trim() || "git log failed");
     const all = parseLog(log.stdout), commits = all.slice(0, limit), graph = layoutGraph(commits);
     const lanes = Math.max(1, ...graph.map(g => Math.max(g.top.length, g.bottom.length, g.col + 1)));
-    return { commits, graph, width: GRAPH_PAD * 2 + LANE * Math.min(lanes, MAX_LANES), more: all.length > limit };
+    return { commits, graph, width: GRAPH_PAD * 2 + LANE * Math.min(lanes, MAX_LANES), more: all.length > limit, me: { email: email.toLowerCase(), name } };
   }
 
   // A commit's files open on a click: its changes against its first parent (the empty tree for a first commit).
@@ -845,7 +861,7 @@ export default class GitWorkbench extends View {
     if (!repo.hasHead) return line("No commits yet");
     if (!h) return line("Loading commits…");
     if (h.error) return line(h.error, t.ansi1);
-    h.commits.forEach((c, i) => this.commitRows(repo, c, h.graph[i], h.width, out, t));
+    h.commits.forEach((c, i) => this.commitRows(repo, c, h.graph[i], h.width, out, t, h.me));
     // The lanes that go on past the last loaded commit run through this row.
     const rest = h.graph[h.graph.length - 1]?.bottom ?? [];
     if (h.more) out.push({ h: ROW, el: h_flex().id("more-" + repo.path).h(ROW).flex_none().items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
@@ -854,19 +870,42 @@ export default class GitWorkbench extends View {
       .on_click((_e, cx) => { this.limits.set(repo.path, (this.limits.get(repo.path) ?? COMMITS) + COMMITS); this.refresh(cx); }) });
   }
 
-  commitRows(repo, c, g, width, out, t) {
+  // An author's color: a hash of the email (the name is spelled in more ways) into the theme's colors.
+  authorColor(c, t) {
+    const colors = [t.accent, t.ansi1, t.ansi2, t.ansi3, t.ansi4, t.ansi5, t.ansi6];
+    return colors[hashOf(c.email || c.author) % colors.length];
+  }
+
+  // A 16px circle with the author's initials, as a small stand-in for an avatar: a pale tint of the author's color,
+  // with the initials in the color itself. A bot is grey, with Lucide's bot.
+  avatar(c, t) {
+    const bot = /\[bot\]$/.test(c.author) || /\[bot\]@/.test(c.email);
+    const circle = div().size(16).flex_none().flex().items_center().justify_center().rounded_full();
+    if (bot) return circle.bg(t.raised).child(svg(ICON("bot")).size(11).text_color(t.muted));
+    const color = this.authorColor(c, t);
+    return circle.bg(color + "33").text_size(8.5).font_semibold().text_color(color)
+      .child(initials(c.author));
+  }
+
+  // Your commits (your email, or your name when git has no email) have a small dot in the text color before
+  // the subject: the UI font draws every weight alike, so bold does not show. Merges read dimmer: they bring in
+  // work, they are not work.
+  commitRows(repo, c, g, width, out, t, me) {
     const key = "c:" + repo.path + ":" + c.sha, open = this.expanded.has(key);
+    const merge = c.parents.length > 1, mine = Boolean(me) && (me.email ? c.email.toLowerCase() === me.email : Boolean(me.name) && c.author === me.name);
     // "HEAD -> main" is the branch you are on; "tag: v1" a tag. As in Git Graph, the names come before the subject.
     const refs = c.refs.map(r => ({ head: r.startsWith("HEAD -> "), name: r.replace(/^HEAD -> /, "").replace(/^tag: /, "") }));
     const badge = (r) => div().flex_none().max_w(110).truncate().px(5).rounded(8).text_size(10)
       .when(r.head, (e) => e.bg(t.accent).text_color(t.accent_foreground)).when(!r.head, (e) => e.bg(t.raised).text_color(t.muted)).child(r.name);
     out.push({ h: ROW, el: withMenu(h_flex().id("row-" + key), [{ label: "Copy Commit SHA", copy: c.short }]).h(ROW).flex_none().pr(6).gap(6).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
-      .tooltip(c.short + " · " + c.author + " · " + when(c.at) + (c.parents.length > 1 ? " · merge" : "") + "\n" + c.subject + (c.refs.length ? "\n" + c.refs.join(", ") : ""))
+      .tooltip(c.short + " · " + c.author + (c.email ? " <" + c.email + ">" : "") + " · " + when(c.at) + (merge ? " · merge" : "") + "\n" + c.subject + (c.refs.length ? "\n" + c.refs.join(", ") : ""))
       .on_click((_e, cx) => this.toggleCommit(repo, c, cx))
       .child(this.commitCell(c, g, width, t))
       .children(refs.slice(0, 2).map(badge))
       .when(refs.length > 2, (e) => e.child(div().flex_none().text_size(10).text_color(t.dim).child("+" + (refs.length - 2))))
-      .child(div().flex_1().min_w(0).truncate().child(c.subject))
+      .when(mine, (e) => e.child(div().size(5).flex_none().rounded_full().bg(t.foreground)))
+      .child(div().flex_1().min_w(0).truncate().when(merge, (e) => e.text_color(t.dim + "99")).child(c.subject))
+      .child(this.avatar(c, t))
       .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(c.at))) });
     if (!open) return;
     const entry = this.commitFiles.get(repo.path + "\0" + c.sha), rail = { lanes: g.bottom, width };
