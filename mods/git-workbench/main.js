@@ -824,7 +824,9 @@ export default class GitWorkbench extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); this.pickBranch(repo); }))
         .child(svg(ICON("git-branch")).size(12).flex_none().text_color(t.dim))
         .child(div().max_w(140).truncate().text_size(11).text_color(t.dim).child(repo.branch)))
-      .when(Boolean(repo.upstream) || canPublish(repo), (e) => e.child(this.syncButton(repo, key, t)))
+      // In the PRs tab, the button reads the repo's pull requests again: a pull or push is not about them.
+      .when(this.view === "prs" && !repo.error, (e) => e.child(this.prs.repoButton(repo, key, t)))
+      .when(this.view !== "prs" && (Boolean(repo.upstream) || canPublish(repo)), (e) => e.child(this.syncButton(repo, key, t)))
       .child(div().px(5).rounded(8).bg(t.background).text_size(10).text_color(t.muted).child(String((this.view === "prs" ? this.prs.count(repo) : count) ?? "…"))) });
     if (!open) return;
     if (repo.error) { out.push({ h: ROW, el: div().px(12).h(ROW).flex_none().truncate().text_size(11).text_color(t.ansi1).child(repo.error) }); return; }
