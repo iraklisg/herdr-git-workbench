@@ -95,7 +95,28 @@ function parseNumstat(text, into) {
 }
 
 // History. git log fields are split by \x1f, records by \x1e.
-const LOG_FORMAT = "--format=%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1e", COMMITS = 50;
+// %aN and %aE: the author after .mailmap, so a mailmap can join a person's old names and emails.
+const LOG_FORMAT = "--format=%H%x1f%h%x1f%P%x1f%aN%x1f%aE%x1f%at%x1f%D%x1f%s%x1e", COMMITS = 50;
+
+// Your GitHub account's commit emails on a machine: both noreply forms (<id>+<login>@ and the older
+// <login>@users.noreply.github.com) and the profile's public email. GitHub writes the noreply one on
+// commits made on the web, merges included. One `gh api user` per machine; [] without gh or a sign-in.
+// A failed read is tried again after a minute, not on every refresh.
+const githubIds = new Map();
+function githubEmails(on) {
+  const key = on ?? "", hit = githubIds.get(key);
+  if (hit && (hit.ok || Date.now() - hit.at < 60000)) return hit.emails;
+  const entry = { at: Date.now(), ok: false, emails: null };
+  entry.emails = exec("env", ["GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "gh", "api", "user", "--jq", '[.login, (.id | tostring), (.email // "")] | @tsv'], { on, timeout: 15000 })
+    .then((r) => {
+      const [login, id, email] = r.code === 0 ? r.stdout.trim().split("\t") : [];
+      if (!login) return [];
+      entry.ok = true;
+      return [id + "+" + login + "@users.noreply.github.com", login + "@users.noreply.github.com", email].filter(Boolean).map(e => e.toLowerCase());
+    }, () => []);
+  githubIds.set(key, entry);
+  return entry.emails;
+}
 function parseLog(text) {
   return text.split("\x1e").map(s => s.replace(/^\n/, "")).filter(Boolean).map((rec) => {
     const [sha, short, parents, author, email, at, refs, ...subject] = rec.split("\x1f");
@@ -496,17 +517,18 @@ export default class GitWorkbench extends View {
   }
 
   // The last commits of all branches, remote branches and tags, newest first (like Git Graph's date order),
-  // with the graph lanes. Stashes are not part of it. me is who you are in this repo (git config), to find your commits.
+  // with the graph lanes. Stashes are not part of it. me is who you are, to find your commits: the repo's and the
+// global user.email, your GitHub account's emails, and user.name for when there is no email at all.
   async readHistory(repo) {
     const limit = this.limits.get(repo.path) ?? COMMITS;
-    const config = (key) => exec("git", [...READ, "config", key], { cwd: repo.path, on: this.on }).then(r => r.code === 0 ? r.stdout.trim() : "", () => "");
-    const [log, email, name] = await Promise.all([
+    const config = (...args) => exec("git", [...READ, "config", ...args], { cwd: repo.path, on: this.on }).then(r => r.code === 0 ? r.stdout.trim() : "", () => "");
+    const [log, email, global, github, name] = await Promise.all([
       exec("git", [...READ, "log", LOG_FORMAT, "--date-order", "-n", String(limit + 1), "--branches", "--remotes", "--tags", "HEAD", "--"], { cwd: repo.path, on: this.on }),
-      config("user.email"), config("user.name")]);
+      config("user.email"), config("--global", "user.email"), githubEmails(this.on), config("user.name")]);
     if (log.code !== 0) throw new Error(log.stderr.trim() || "git log failed");
     const all = parseLog(log.stdout), commits = all.slice(0, limit), graph = layoutGraph(commits);
     const lanes = Math.max(1, ...graph.map(g => Math.max(g.top.length, g.bottom.length, g.col + 1)));
-    return { commits, graph, width: GRAPH_PAD * 2 + LANE * Math.min(lanes, MAX_LANES), more: all.length > limit, me: { email: email.toLowerCase(), name } };
+    return { commits, graph, width: GRAPH_PAD * 2 + LANE * Math.min(lanes, MAX_LANES), more: all.length > limit, me: { emails: new Set([email, global, ...github].filter(Boolean).map(e => e.toLowerCase())), name } };
   }
 
   // A commit's files open on a click: its changes against its first parent (the empty tree for a first commit).
@@ -899,11 +921,11 @@ export default class GitWorkbench extends View {
       .child(initials(c.author));
   }
 
-  // Your commits (your email, or your name when git has no email) have a semibold subject. Merges read dimmer:
+  // Your commits (one of your emails, or your name when there is none) have a semibold subject. Merges read dimmer:
   // they bring in work, they are not work.
   commitRows(repo, c, g, width, out, t, me) {
     const key = "c:" + repo.path + ":" + c.sha, open = this.expanded.has(key);
-    const merge = c.parents.length > 1, mine = Boolean(me) && (me.email ? c.email.toLowerCase() === me.email : Boolean(me.name) && c.author === me.name);
+    const merge = c.parents.length > 1, mine = Boolean(me) && (me.emails.size ? me.emails.has(c.email.toLowerCase()) : Boolean(me.name) && c.author === me.name);
     // "HEAD -> main" is the branch you are on; "tag: v1" a tag. As in Git Graph, the names come before the subject.
     const refs = c.refs.map(r => ({ head: r.startsWith("HEAD -> "), name: r.replace(/^HEAD -> /, "").replace(/^tag: /, "") }));
     const badge = (r) => div().flex_none().max_w(110).truncate().px(5).rounded(8).text_size(10)

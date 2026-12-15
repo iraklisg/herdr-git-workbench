@@ -85,9 +85,13 @@ newest first (`--date-order`), with "Load more commits" (+50).
   radius 8px, max 110px: the checked-out branch in
   `accent`/`accent_foreground`, others `raised`/`muted`, "tag: " and
   "HEAD -> " dropped, `*/HEAD` left out, "+N" for more), the subject
-  (truncated; `dim` at alpha `99` for a merge; your commits, by the email from `git
-  config user.email`, case aside, or `user.name` when no email is set, have
-  a semibold subject), the author's avatar, and the age ("now", "5m", "3h", "2d",
+  (truncated; `dim` at alpha `99` for a merge; your commits have a semibold subject:
+  author emails, case aside, from `git config user.email`, `git config
+  --global user.email` and your GitHub account (`gh api user` once per
+  machine: `<id>+<login>@users.noreply.github.com`,
+  `<login>@users.noreply.github.com`, the public email; a failed read is
+  tried again after a minute), or `user.name` when there is no email; author
+  names and emails go through `.mailmap`), the author's avatar, and the age ("now", "5m", "3h", "2d",
   "1w", "4mo", "1y"; 11px, `dim`). The avatar is a 16px circle with the
   author's initials (8.5px bold, white) on the author's color: two words give the first
   letter of each ("Iraklis Georgas" → IG), one word its first two letters
@@ -299,9 +303,9 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
   `rev-parse --verify -q HEAD`, `branch --show-current`,
   `diff [--cached] --numstat -z`,
   `rev-list --left-right --count @{upstream}...HEAD`, `rev-parse --show-toplevel`.
-  History (only while it shows): `config user.email` and `config user.name`
+  History (only while it shows): `config user.email`, `config --global user.email` and `config user.name`, `gh api user` (once per machine)
   (your commits: the email matches, case aside, or the name when no email is
-  set); `log --format=%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1e --date-order -n 51 --branches --remotes --tags HEAD --`;
+  set); `log --format=%H%x1f%h%x1f%P%x1f%aN%x1f%aE%x1f%at%x1f%D%x1f%s%x1e --date-order -n 51 --branches --remotes --tags HEAD --`;
   a commit's files: `diff -M --name-status -z <parent> <sha>` and
   `diff -M --numstat -z <parent> <sha>`, with `hash-object -t tree /dev/null`
   as the parent of a first commit; its file diff: `diff <parent> <sha> -- <path>`.
