@@ -87,8 +87,7 @@ newest first (`--date-order`), with "Load more commits" (+50).
   "HEAD -> " dropped, `*/HEAD` left out, "+N" for more), the subject
   (truncated; `dim` at alpha `99` for a merge; your commits, by the email from `git
   config user.email`, case aside, or `user.name` when no email is set, have
-  a 5px dot in `foreground` before it: the UI font
-  draws every weight alike, so bold does not show), the author's avatar, and the age ("now", "5m", "3h", "2d",
+  a semibold subject), the author's avatar, and the age ("now", "5m", "3h", "2d",
   "1w", "4mo", "1y"; 11px, `dim`). The avatar is a 16px circle with the
   author's initials (8.5px semibold) in the author's color, on a pale tint
   of it (the color at alpha `33`): two words give the first

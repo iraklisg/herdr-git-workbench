@@ -887,9 +887,8 @@ export default class GitWorkbench extends View {
       .child(initials(c.author));
   }
 
-  // Your commits (your email, or your name when git has no email) have a small dot in the text color before
-  // the subject: the UI font draws every weight alike, so bold does not show. Merges read dimmer: they bring in
-  // work, they are not work.
+  // Your commits (your email, or your name when git has no email) have a semibold subject. Merges read dimmer:
+  // they bring in work, they are not work.
   commitRows(repo, c, g, width, out, t, me) {
     const key = "c:" + repo.path + ":" + c.sha, open = this.expanded.has(key);
     const merge = c.parents.length > 1, mine = Boolean(me) && (me.email ? c.email.toLowerCase() === me.email : Boolean(me.name) && c.author === me.name);
@@ -903,8 +902,7 @@ export default class GitWorkbench extends View {
       .child(this.commitCell(c, g, width, t))
       .children(refs.slice(0, 2).map(badge))
       .when(refs.length > 2, (e) => e.child(div().flex_none().text_size(10).text_color(t.dim).child("+" + (refs.length - 2))))
-      .when(mine, (e) => e.child(div().size(5).flex_none().rounded_full().bg(t.foreground)))
-      .child(div().flex_1().min_w(0).truncate().when(merge, (e) => e.text_color(t.dim + "99")).child(c.subject))
+      .child(div().flex_1().min_w(0).truncate().when(mine, (e) => e.font_semibold()).when(merge, (e) => e.text_color(t.dim + "99")).child(c.subject))
       .child(this.avatar(c, t))
       .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(c.at))) });
     if (!open) return;
