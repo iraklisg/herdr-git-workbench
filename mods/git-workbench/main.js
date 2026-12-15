@@ -1,7 +1,7 @@
 // Changes for several git repos at once, as a tree per repo, with staging.
 // Derived from the "changes" mod shipped with Herdr (Apache-2.0); modified.
 // The repo list for a project is kept in Herdr's shared state ("git-workbench.projects"), keyed by the project root.
-import { View, div, svg, PathBuilder } from "gpui-kit";
+import { View, div, svg, list as measuredList, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, ScrollHandle, InputState, Input } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, pickFolder, checking, shared, setShared, props, openOverlay, closeOverlay } from "herdr";
 import { PullRequests } from "./prs.js";
@@ -217,6 +217,8 @@ function menuView() {
 // { role: "branches", repo, on, name }. Type to filter, ↑/↓ and Enter to pick, Esc to close.
 // It runs git switch itself, then bumps SWITCHED so the panel refreshes at once (remote machines have no folder watch).
 const SWITCHED = "git-workbench.switched", PICK_ROW = 28;
+// Line wrap in the diff view, on or off for every copy of the mod.
+const WRAP = "git-workbench.diffWrap";
 const REF_FORMAT = "--format=%(HEAD)%1f%(refname)%1f%(refname:short)%1f%(objectname:short)";
 class BranchPicker {
   constructor(cx) {
@@ -993,8 +995,12 @@ export default class GitWorkbench extends View {
       .when(Boolean(repo && file) && !commit && !this.busy, (e) => e
         .when(staged, (e) => e.child(this.iconButton("diff-unstage", "minus", t, (cx) => this.unstage(repo, [file], cx))))
         .when(!staged && !file.conflict && !file.nestedRepo && !file.old, (e) => e.child(this.iconButton("diff-discard", "undo-2", t, (cx) => this.askDiscard(repo, [file], basename(file.path), cx))))
-        .when(!staged && !file.conflict, (e) => e.child(this.iconButton("diff-stage", "plus", t, (cx) => this.stage(repo, [file], cx)))));
+        .when(!staged && !file.conflict, (e) => e.child(this.iconButton("diff-stage", "plus", t, (cx) => this.stage(repo, [file], cx)))))
+      .child(this.iconButton("diff-wrap", "text-wrap", t, (cx) => { setShared(WRAP, !this.wrap()); cx.notify(); })
+        .tooltip(this.wrap() ? "Do not wrap lines" : "Wrap lines").when(this.wrap(), (e) => e.bg(t.selected)));
   }
+
+  wrap() { return shared(WRAP) === true; }
 
   // A bare panel (the layout block's props.bare) has no border, corners or background of its own,
   // so the layout's surface shows through, like the shipped Files and Changes panels.
@@ -1010,11 +1016,14 @@ export default class GitWorkbench extends View {
 
   title(el) { return this.bare() ? el.font_medium() : el.font_semibold(); }
 
-  diffRow({ kind, number, text }, t) {
-    if (kind === "@") return div().w_full().px(12).h(20).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text);
-    return h_flex().w_full().h(20).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
-      .child(div().w(30).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
-      .child(div().flex_1().min_w(0).truncate().child(text));
+  // Without wrap a row is one 20 pt line. With wrap it grows by 20 pt lines, as many as its text needs.
+  diffRow({ kind, number, text }, t, wrap) {
+    const fit = (e) => wrap ? e.min_h(20).py(2).line_height("16px").whitespace_normal() : e.h(20).truncate();
+    if (kind === "@") return fit(div().w_full().px(12).flex_none().bg(t.raised).text_color(t.dim)).child(text);
+    return h_flex().w_full().flex_none().gap(10).when(wrap, (e) => e.items_start()).when(!wrap, (e) => e.h(20))
+      .when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
+      .child(fit(div().w(30).flex_none().text_right().text_color(t.dim)).child(number === undefined ? "" : String(number)))
+      .child(fit(div().flex_1().min_w(0)).when(wrap, (e) => e.pr(8)).child(text));
   }
 
   render(cx) {
@@ -1040,10 +1049,15 @@ export default class GitWorkbench extends View {
     if (this.open) return foot(card
       .child(this.diffHeader(t))
       .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(11)
-        .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
-          .child(div().w_full().min_w(this.diffWidth).h_full().child(v_virtual_list("changes-diff", this.rows.length, 20, (i) => String(i),
-            (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t))).size_full())))
-        .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0())));
+        // With wrap, rows have different heights: GPUI's list measures each one, and there is no horizontal scroll.
+        .when(this.wrap(), (e) => e
+          .child(measuredList("changes-diff-wrap", this.rows.length, (i) => String(i), (i) => this.diffRow(this.rows[i], t, true)).size_full())
+          .child(Scrollbar.vertical("changes-diff-wrap").absolute().inset_0()))
+        .when(!this.wrap(), (e) => e
+          .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
+            .child(div().w_full().min_w(this.diffWidth).h_full().child(v_virtual_list("changes-diff", this.rows.length, 20, (i) => String(i),
+              (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, false))).size_full())))
+          .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0()))));
     const files = this.repos.flatMap(r => [...r.staged, ...r.changes]);
     const add = files.reduce((n, f) => n + (f.add || 0), 0), del = files.reduce((n, f) => n + (f.del || 0), 0);
     const out = [];

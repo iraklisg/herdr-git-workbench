@@ -198,11 +198,19 @@ a refresh button in the header.
   as tooltip); a "Staged" or "Unstaged" badge (10px, `muted`, 1px border, radius 4px, padding 5px × 1px; for a
   commit's file, its 7-character hash); `+N`/`−N`; then 20px buttons for
   this file: − on staged; discard and + on unstaged; none for a commit.
+  Last, a 20px Lucide text-wrap button (tooltip "Wrap lines"), with the
+  `selected` fill while wrap is on. The choice is kept in shared state
+  (`git-workbench.diffWrap`), so every copy of the mod and every later diff
+  uses it.
 - **Diff**: 20px rows in a virtual list, `settings().font_family` or
   JetBrains Mono at 11px, horizontal and vertical scroll. Hunk lines (`@@`)
   have the `raised` fill and `dim` text. Other rows: a 30px right-aligned line
   number in `dim`, 10px gap, the text. Added lines have `ansi2` + `18` alpha
   fill, removed lines `ansi1` + `18`.
+- **Wrap on**: no horizontal scroll. Long lines wrap at the panel edge on
+  16px lines (2px padding above and below, so a one-line row stays 20px), in
+  GPUI's `list`, which measures each row. The line number stays at the top
+  of its row.
 - The discard bar and the error note show under the diff too.
 
 **Repository editor** (the layers button, shown in place of the list):
