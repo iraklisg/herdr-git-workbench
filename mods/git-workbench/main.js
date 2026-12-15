@@ -119,6 +119,9 @@ function hashOf(text) {
   for (const ch of text.toLowerCase()) h = (h * 31 + ch.codePointAt(0)) >>> 0;
   return h;
 }
+// Author colors: the strong colors of Herdr's space avatars (space-tree's STRONG: cyan, yellow, blue, magenta,
+// green, red), made for white letters, the same on light and dark themes.
+const AUTHOR_COLORS = ["#1b8a7e", "#c8653a", "#3f74d9", "#7461e0", "#2f8f55", "#c24f84"];
 // The commit graph, as in the Git Graph extension for VS Code. Each lane holds the sha that it waits for (its
 // next commit down), and a freed lane is used again. For each commit: its lane, the lanes at the top of its row,
 // the lanes at the bottom, and the lanes that its dot connects to (its parents). Lanes that wait for this commit
@@ -870,20 +873,27 @@ export default class GitWorkbench extends View {
       .on_click((_e, cx) => { this.limits.set(repo.path, (this.limits.get(repo.path) ?? COMMITS) + COMMITS); this.refresh(cx); }) });
   }
 
-  // An author's color: a hash of the email (the name is spelled in more ways) into the theme's colors.
-  authorColor(c, t) {
-    const colors = [t.accent, t.ansi1, t.ansi2, t.ansi3, t.ansi4, t.ansi5, t.ansi6];
-    return colors[hashOf(c.email || c.author) % colors.length];
+  // An author's color, keyed by the email (the name is spelled in more ways), from AUTHOR_COLORS.
+  // Each author keeps one color for the session. A new author takes the color of its hash, or else a color that
+  // no author has yet, so the first six authors all differ.
+  authorColor(c) {
+    const key = (c.email || c.author).toLowerCase(), picks = (this.authorPicks ??= new Map());
+    if (!picks.has(key)) {
+      const used = new Set(picks.values()), n = AUTHOR_COLORS.length, first = hashOf(key) % n;
+      let i = first;
+      while (used.has(i) && (i = (i + 1) % n) !== first);
+      picks.set(key, i);
+    }
+    return AUTHOR_COLORS[picks.get(key)];
   }
 
-  // A 16px circle with the author's initials, as a small stand-in for an avatar: a pale tint of the author's color,
-  // with the initials in the color itself. A bot is grey, with Lucide's bot.
+  // A 16px circle with the author's initials, as a small stand-in for an avatar: the author's color, with the
+  // initials in white. A bot is grey, with Lucide's bot.
   avatar(c, t) {
     const bot = /\[bot\]$/.test(c.author) || /\[bot\]@/.test(c.email);
     const circle = div().size(16).flex_none().flex().items_center().justify_center().rounded_full();
     if (bot) return circle.bg(t.raised).child(svg(ICON("bot")).size(11).text_color(t.muted));
-    const color = this.authorColor(c, t);
-    return circle.bg(color + "33").text_size(8.5).font_semibold().text_color(color)
+    return circle.bg(this.authorColor(c)).text_size(8.5).font_bold().text_color("#ffffff")
       .child(initials(c.author));
   }
 

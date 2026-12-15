@@ -89,11 +89,13 @@ newest first (`--date-order`), with "Load more commits" (+50).
   config user.email`, case aside, or `user.name` when no email is set, have
   a semibold subject), the author's avatar, and the age ("now", "5m", "3h", "2d",
   "1w", "4mo", "1y"; 11px, `dim`). The avatar is a 16px circle with the
-  author's initials (8.5px semibold) in the author's color, on a pale tint
-  of it (the color at alpha `33`): two words give the first
+  author's initials (8.5px bold, white) on the author's color: two words give the first
   letter of each ("Iraklis Georgas" → IG), one word its first two letters
-  ("iraklisg" → IR). Its color is a hash of the email into `accent` and
-  `ansi1`..`ansi6`, so an author keeps one color. A bot (`[bot]` in the name
+  ("iraklisg" → IR). Its color is one of the strong colors of
+  Herdr's space avatars (`space-tree`): `#1b8a7e`, `#c8653a`, `#3f74d9`,
+  `#7461e0`, `#2f8f55`, `#c24f84`. A new author takes the color of a hash of
+  the email, or the next color that no author has yet, so the first six
+  authors all differ, and an author keeps one color for the session. A bot (`[bot]` in the name
   or the email) has a `raised` circle with Lucide's bot icon in `muted`.
   Tooltip: short hash · author <email> · local date and time
   (· merge), the subject, and all refs.
