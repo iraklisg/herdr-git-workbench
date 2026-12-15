@@ -177,7 +177,8 @@ function filesUnder(node, out = []) {
 }
 
 // A right-click menu: a popup at the pointer that shows this mod with props { role: "menu", items }.
-// Each item is { label, copy }: a click puts copy on the clipboard. Herdr closes it on Esc or a click beside it.
+// Each item is { label, copy } or { label, url }: a click puts copy on the clipboard, or opens url in the browser.
+// Each row has its icon: Lucide copy, external-link for a url, or the item's icon. Herdr closes it on Esc or a click beside it.
 const MENU_ROW = 30;
 function withMenu(el, items) {
   if (!items.length) return el;
@@ -191,8 +192,8 @@ function menuView() {
   return v_flex().id("copy-menu").w_full().min_h(0).p(5).bg(t.popover).text_size(12.8).text_color(t.foreground)
     .children(items.map((it, i) => h_flex().id("mi-" + i).h(MENU_ROW).px(8).gap(9).rounded(7).items_center().cursor_pointer()
       .hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { cx.write_to_clipboard(it.copy); closeOverlay(overlay); })
-      .child(svg(ICON("copy")).size(14).flex_none().text_color(t.muted))
+      .on_click((_e, cx) => { if (it.url) cx.open_url(it.url); else cx.write_to_clipboard(it.copy); closeOverlay(overlay); })
+      .child(svg(ICON(it.icon ?? (it.url ? "external-link" : "copy"))).size(14).flex_none().text_color(t.muted))
       .child(div().flex_1().min_w(0).truncate().child(it.label))));
 }
 

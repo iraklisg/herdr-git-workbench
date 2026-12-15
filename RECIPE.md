@@ -123,9 +123,14 @@ a refresh button in the header.
   from GitHub for every pull request, so a conflict can show only in the
   detail. Right-click copies the number, the link or the branch.
 - **A click on a pull request** shows its detail in place of the list: a
-  header with ←, "PRs", `#N`, refresh and "Open on GitHub"; the title (15px,
-  semibold); a state chip, the author and the age; `base ← head` and
-  `+N −N · N files`. For an open one, a merge card (radius 8px, a border in
+  header with ←, "PRs" and refresh; the title (15px, semibold) with a gray
+  `#N` after its last word; a state chip, the author and the age; `base ← head`
+  and `+N −N · N files`. As in Linear, a click on `#N` or on a branch copies it
+  and shows a toast. A right-click on `#N` opens a menu: "Copy Pull Request
+  Number", "Copy Title", "Copy Link" and "Open on GitHub". A right-click on a
+  branch: "Copy Branch Name", "Copy Link" and "Open on GitHub" (its `/tree/`
+  page, in the fork for a head branch from a fork; no link until the details
+  load, or when the fork is gone). For an open one, a merge card (radius 8px, a border in
   the verdict's color): a band only for what stops GitHub's merge, like
   GitHub's merge box: a glyph, a title and one line ("Merge conflicts" /
   "Resolve the merge conflicts before this can merge.", or "Draft", "Review
@@ -147,7 +152,7 @@ a refresh button in the header.
   repository allows, with "Create a merge commit" first and the default.
   Merge asks at the foot of the panel ("Confirm merge"). Then the
   description, drawn as Markdown, folded with "Show more" when it is long.
-- No comments, reviews or files: "Open on GitHub" shows them.
+- No comments, reviews or files: "Open on GitHub" (right-click on `#N`) shows them.
 
 **Branch switcher**, like VS Code's "Checkout to…": a popup at the pointer,
 320 × 360px, `popover` fill, 8px padding, 6px gaps.
@@ -223,8 +228,8 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
   nested repos are left out, and the button does not show when nothing is left.
 - **Hover** on the path hint shows the full path from the project root.
 - **Right-click** opens a small menu at the pointer (a Herdr `popup` overlay,
-  200px wide, 30px rows with a Lucide copy icon). Its click puts the text on the
-  clipboard. Esc or a click beside it closes it. On a file row (Changes, or a
+  200px wide, 30px rows with a Lucide icon: copy, or external-link for a
+  link to open). Its click puts the text on the clipboard, or opens the link. Esc or a click beside it closes it. On a file row (Changes, or a
   commit's files): "Copy Name" and "Copy Relative Path" (relative to the
   repository root, like git). On a commit row: "Copy Commit SHA" (the short
   SHA). On a repo band: "Copy Branch Name" (no menu on a detached HEAD).
@@ -249,7 +254,7 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
   `watchFolder`, `theme`, `settings`, `pickFolder`, `checking`,
   `shared`, `setShared`, `props`, `openOverlay`, `closeOverlay`.
 - The right-click menu is the same mod, opened as a popup with
-  `props { role: "menu", items: [{ label, copy }] }`. With that role, `init`
+  `props { role: "menu", items: [{ label, copy } or { label, url }] }`. With that role, `init`
   does nothing and `render` draws only the menu.
 - Shared state keys: `git-workbench.projects` (`{ "<machine:>/abs/root":
   ["relative/repo", "../other"] }`).

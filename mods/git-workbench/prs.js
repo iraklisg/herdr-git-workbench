@@ -11,7 +11,7 @@ import { exec, notify } from "herdr";
 const GH_ENV = ["GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_PAGER=cat", "NO_COLOR=1", "CLICOLOR=0"];
 // The body is in the list for the risk line that the github-pr skill writes under "## Risk".
 const LIST_FIELDS = "number,title,state,isDraft,author,reviewDecision,mergeStateStatus,statusCheckRollup,headRefName,baseRefName,updatedAt,url,body";
-const DETAIL_FIELDS = LIST_FIELDS + ",mergeable,additions,deletions,changedFiles,headRefOid";
+const DETAIL_FIELDS = LIST_FIELDS + ",mergeable,additions,deletions,changedFiles,headRefOid,isCrossRepository,headRepository,headRepositoryOwner";
 const REPO_FIELDS = "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed";
 // Open pull requests are all read (up to 100); merged and closed ones, the latest 30, then 30 more per click.
 const OPEN_LIMIT = 100, CLOSED_STEP = 30;
@@ -317,15 +317,12 @@ export class PullRequests {
   back(cx) { this.detail = null; this.pending = null; this.menu = false; cx.notify(); }
 
   header(t) {
-    const { ICON } = this.ui, wb = this.wb, d = this.detail;
+    const wb = this.wb, d = this.detail;
     return wb.headerRow(t)
       .child(div().id("pr-back").w(20).flex_none().cursor_pointer().text_color(t.muted).on_click((_e, cx) => this.back(cx)).child("←"))
       .child(wb.title(div().flex_none()).child("PRs"))
-      .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child("#" + d.number))
-      .child(this.refreshButton("pr-reload", t, (cx) => this.fetch(d, cx), d.loading))
-      .child(div().id("pr-web").size(20).flex_none().flex().items_center().justify_center().rounded(4).cursor_pointer().tooltip("Open on GitHub")
-        .hover((s) => s.bg(t.raised)).on_click((_e, cx) => cx.open_url(d.pr.url))
-        .child(svg(ICON("external-link")).size(14).text_color(t.muted)));
+      .child(div().flex_1())
+      .child(this.refreshButton("pr-reload", t, (cx) => this.fetch(d, cx), d.loading));
   }
 
   // A click draws the panel again at once, so the icon turns while the read runs.
@@ -346,19 +343,39 @@ export class PullRequests {
   }
 
   body(t) {
-    const { ICON, ago } = this.ui, d = this.detail, p = d.pr, data = d.data, s = STATE[stateOf(p)];
+    const { ICON, ago, withMenu } = this.ui, d = this.detail, p = d.pr, data = d.data, s = STATE[stateOf(p)];
     const small = (text, color) => div().text_size(11).text_color(color ?? t.dim).child(text);
-    const branch = (name) => div().flex_none().max_w(140).truncate().px(5).rounded(4).bg(t.raised).text_size(11).text_color(t.muted).child(name);
+    // A click copies, as in Linear: the branch name, or the number with its "#".
+    const copy = (id, text, what, tip) => (e) => e.id(id).cursor_pointer().tooltip(tip)
+      .on_click((_e, cx) => { cx.write_to_clipboard(text); notify({ title: "Copied " + what, body: text, level: "success", timeout: 2000 }); });
+    // A right-click on a branch, as on the number: copy its name or its link, or open it on GitHub. The base is in
+    // the pull request's repository. The head can be in a fork, so its link waits for the details (none if the fork is gone).
+    const repoUrl = (p.url ?? "").replace(/\/pull\/\d+$/, "");
+    const headUrl = !data ? null : !data.isCrossRepository ? repoUrl
+      : data.headRepository && data.headRepositoryOwner ? "https://github.com/" + data.headRepositoryOwner.login + "/" + data.headRepository.name : null;
+    const branch = (name, id, url) => {
+      const link = url && url + "/tree/" + name.split("/").map(encodeURIComponent).join("/");
+      return withMenu(div().flex_none().max_w(140).truncate().px(5).rounded(4).bg(t.raised).text_size(11).text_color(t.muted)
+        .hover((s) => s.text_color(t.foreground)).map(copy(id, name, "branch name", "Copy " + name + "\nRight-click for more")),
+      [{ label: "Copy Branch Name", copy: name }, ...(link ? [{ label: "Copy Link", copy: link }, { label: "Open on GitHub", url: link }] : [])]).child(name);
+    };
     const content = v_flex().id("pr-detail").absolute().inset_0().overflow_y_scroll().px(12).py(10).gap(10)
-      // The title, like GitHub's: then the state, who, and where it merges.
-      .child(div().text_size(15).font_semibold().child(p.title))
+      // The title, like GitHub's, with its number at the end: then the state, who, and where it merges. Each word
+      // is its own box, so the number follows the last word on its line, as text would. As in Linear, a click on
+      // the number copies it, and a right-click opens a menu: copy the number, the title or the link, or open GitHub.
+      .child(h_flex().flex_wrap().gap_x(4).text_size(15).font_semibold()
+        .children(p.title.split(/\s+/).filter(Boolean).map((w) => div().child(w)))
+        .child(withMenu(div().font_normal().text_color(t.dim).hover((s) => s.text_color(t.muted))
+          .map(copy("pr-number", "#" + p.number, "pull request number", "Copy #" + p.number + "\nRight-click for more")), [
+          { label: "Copy Pull Request Number", copy: "#" + p.number }, { label: "Copy Title", copy: p.title },
+          { label: "Copy Link", copy: p.url }, { label: "Open on GitHub", url: p.url }]).child("#" + p.number)))
       .child(h_flex().gap(6).items_center().flex_wrap()
         .child(h_flex().flex_none().gap(4).items_center().px(7).py(2).rounded(10).bg(s.color(t)).text_size(11).text_color(t.background)
           .child(svg(ICON(s.icon)).size(12).text_color(t.background)).child(s.label))
         .child(div().flex_none().font_semibold().text_size(12).child(p.author?.login ?? "ghost"))
         .child(small("· updated " + ago(seconds(p.updatedAt)))))
-      .child(h_flex().id("pr-branches").gap(5).items_center().tooltip(p.headRefName + " → " + p.baseRefName)
-        .child(branch(p.baseRefName)).child(small("←")).child(branch(p.headRefName))
+      .child(h_flex().gap(5).items_center()
+        .child(branch(p.baseRefName, "pr-base", repoUrl)).child(small("←")).child(branch(p.headRefName, "pr-head", headUrl))
         .when(Boolean(data), (e) => e.child(div().flex_1())
           .child(small("+" + data.additions, t.ansi2)).child(small("−" + data.deletions, t.ansi1))
           .child(small("· " + plural(data.changedFiles, "file")))));
