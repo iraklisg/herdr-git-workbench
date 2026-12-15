@@ -569,6 +569,7 @@ export default class GitWorkbench extends View {
   setView(view, cx) {
     if (this.view === view) return;
     this.view = view; this.hovered = null; this.pending = null; this.prs.pending = null; this.prs.menu = false;
+    if (view === "prs") this.prs.shown();
     this.refresh(cx); cx.notify();
   }
 

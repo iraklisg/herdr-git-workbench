@@ -40,18 +40,30 @@ const groupOf = (pr) => pr.state === "MERGED" ? "merged" : pr.state === "CLOSED"
 const stateOf = (pr) => pr.state === "OPEN" && pr.isDraft ? "draft" : groupOf(pr);
 const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
 
-// gh's errors, said shortly for the three usual causes.
+// A failure of the network, not of the request: no connection (often just after the computer wakes
+// up), a dropped one, or a GitHub server error. The same call can work a few seconds later.
+const NETWORK = /dial tcp|i\/o timeout|connection (refused|reset)|TLS handshake timeout|no such host|network is unreachable|name resolution|unexpected EOF|context deadline exceeded|HTTP 50[234]/i;
+// The pauses before the second and the third try of a read.
+const RETRY_PAUSES = [2000, 5000];
+
+// gh's errors, said shortly for the usual causes.
 function ghError(r) {
   const text = (r.stderr || r.stdout || "").trim();
   if (r.code === 127) return "The GitHub CLI (gh) is not installed";
   if (/gh auth login|not logged in/i.test(text)) return "gh is not signed in: run gh auth login in a terminal";
   if (/none of the git remotes|no git remotes/i.test(text)) return "No GitHub remote";
+  if (NETWORK.test(text)) return "Cannot reach GitHub: check the network, then refresh (" + text.split("\n")[0].slice(0, 120) + ")";
   return text.slice(0, 300) || "gh failed";
 }
-async function gh(args, cwd, on, timeout = 60000) {
-  const r = await exec("env", [...GH_ENV, "gh", ...args], { cwd, on, timeout });
-  if (r.code !== 0) throw new Error(ghError(r));
-  return r.stdout;
+// cx: given for a read, which then tries again after a network failure. A merge gives none: it
+// may have gone through before the connection dropped.
+async function gh(args, cwd, on, { timeout = 60000, cx = null } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    const r = await exec("env", [...GH_ENV, "gh", ...args], { cwd, on, timeout });
+    if (r.code === 0) return r.stdout;
+    if (!cx || attempt >= RETRY_PAUSES.length || !NETWORK.test(r.stderr || r.stdout || "")) throw new Error(ghError(r));
+    await cx.sleep(RETRY_PAUSES[attempt]);
+  }
 }
 
 // A check run (GitHub Actions) has a status and a conclusion; a commit status has a state.
@@ -152,6 +164,7 @@ export class PullRequests {
     this.menu = false;        // the merge method dropdown is open
     this.pending = null;      // a merge waiting for a yes: { repo, pr, method }
     this.acting = false;
+    this.retry = false;       // the next ensure() reads again the repos that failed
   }
 
   entry(repo) { return this.repos.get(repo.path); }
@@ -160,7 +173,17 @@ export class PullRequests {
   count(repo) { const e = this.entry(repo); return e?.prs ? e.prs.filter(p => p.state === "OPEN").length : null; }
 
   // Reads the repos not read yet. Called on every panel refresh while the tab shows: a repo is read once.
-  ensure(repos, cx) { for (const r of repos) if (!r.error && !this.repos.has(r.path)) this.load(r, cx); }
+  // After shown(), a repo that failed is read again, once: the tab came back, maybe with the network.
+  ensure(repos, cx) {
+    const retry = this.retry;
+    this.retry = false;
+    for (const r of repos) {
+      const e = this.repos.get(r.path);
+      if (!r.error && (!e || (retry && e.error && !e.loading))) this.load(r, cx);
+    }
+  }
+  // The PRs tab shows again.
+  shown() { this.retry = true; }
   // The refresh button: every repo again, and the pull request shown.
   reload(cx) {
     for (const r of this.wb.repos) if (!r.error) this.load(r, cx);
@@ -172,13 +195,15 @@ export class PullRequests {
     const e = { prs: old?.prs ?? null, closedLimit: old?.closedLimit ?? CLOSED_STEP, methods: old?.methods ?? null, more: old?.more ?? false, error: null, loading: true, token };
     this.repos.set(repo.path, e);
     const on = this.wb.on, cwd = repo.path;
-    const list = (state, limit) => gh(["pr", "list", "--state", state, "--limit", String(limit), "--json", LIST_FIELDS], cwd, on).then(JSON.parse);
     cx.spawn(async (cx) => {
+      const read = (args) => gh(args, cwd, on, { cx }).then(JSON.parse);
+      const list = (state, limit) => read(["pr", "list", "--state", state, "--limit", String(limit), "--json", LIST_FIELDS]);
       try {
-        // "closed" includes the merged ones, as on GitHub.
+        // "closed" includes the merged ones, as on GitHub. Without the merge methods the list still
+        // shows: the merge button then says it cannot read them.
         const [open, closed, methods] = await Promise.all([
           list("open", OPEN_LIMIT), list("closed", e.closedLimit),
-          gh(["repo", "view", "--json", REPO_FIELDS], cwd, on).then(JSON.parse),
+          read(["repo", "view", "--json", REPO_FIELDS]).catch(() => e.methods),
         ]);
         if (this.repos.get(repo.path)?.token !== token) return;
         e.prs = [...open, ...closed]; e.more = closed.length >= e.closedLimit; e.methods = methods;
@@ -270,7 +295,7 @@ export class PullRequests {
     d.loading = true; d.error = null;
     cx.spawn(async (cx) => {
       try {
-        const data = JSON.parse(await gh(["pr", "view", String(d.number), "--json", DETAIL_FIELDS], d.repo, this.wb.on));
+        const data = JSON.parse(await gh(["pr", "view", String(d.number), "--json", DETAIL_FIELDS], d.repo, this.wb.on, { cx }));
         if (this.detail !== d) return;
         d.data = data; d.pr = { ...d.pr, ...data };
         cx.notify();
@@ -279,7 +304,7 @@ export class PullRequests {
         try {
           if (!owner) throw new Error("No GitHub link");
           const nodes = JSON.parse(await gh(["api", "graphql", "-f", "query=" + STATUS_QUERY, "-f", "owner=" + owner, "-f", "repo=" + name, "-F", "n=" + d.number,
-            "--jq", ".data.repository.pullRequest.commits.nodes"], d.repo, this.wb.on));
+            "--jq", ".data.repository.pullRequest.commits.nodes"], d.repo, this.wb.on, { cx }));
           if (this.detail !== d) return;
           d.statuses = new Map((nodes[nodes.length - 1]?.commit.status?.contexts ?? []).map(x => [x.context, x]));
           d.review = reviewOf(nodes); d.statusError = null;
@@ -484,7 +509,7 @@ export class PullRequests {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        await gh(["pr", "merge", String(pr.number), method[1], ...(pr.headRefOid ? ["--match-head-commit", pr.headRefOid] : [])], repo, this.wb.on, 120000);
+        await gh(["pr", "merge", String(pr.number), method[1], ...(pr.headRefOid ? ["--match-head-commit", pr.headRefOid] : [])], repo, this.wb.on, { timeout: 120000 });
         notify({ title: "Merged #" + pr.number, body: pr.title, level: "success" });
       } catch (e) { this.wb.note = "#" + pr.number + ": " + String(e?.message ?? e); }
       finally {
