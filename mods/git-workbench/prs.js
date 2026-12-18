@@ -174,6 +174,18 @@ function reviewOf(nodes) {
   return null;
 }
 
+// The same commits and statuses for every open pull request, in one call for the list: gh pr list gives
+// the statuses without their descriptions, and the review's risk is in the description.
+const OPEN_STATUS_QUERY = "query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequests(states:OPEN,first:$n){nodes{number "
+  + "commits(last:50){nodes{commit{oid status{contexts{context description}}}}}}}}}";
+
+// The risk to show: the review's word when it gave one, else the author's in the pull request text.
+function riskOf(pr, review) {
+  const text = bodyRisk(pr.body);
+  if (review?.level) return { level: review.level, text: text?.text ?? "", reviewed: true, round: review.round };
+  return text ? { ...text, reviewed: false } : null;
+}
+
 export class PullRequests {
   // wb: the panel. ui: the panel's module helpers { ICON, ago, when, withMenu }.
   constructor(wb, ui) { this.wb = wb; this.ui = ui; this.reset(); }
@@ -218,7 +230,7 @@ export class PullRequests {
 
   load(repo, cx) {
     const old = this.repos.get(repo.path), token = {};
-    const e = { prs: old?.prs ?? null, closedLimit: old?.closedLimit ?? CLOSED_STEP, methods: old?.methods ?? null, more: old?.more ?? false, error: null, loading: true, token };
+    const e = { prs: old?.prs ?? null, reviews: old?.reviews ?? new Map(), closedLimit: old?.closedLimit ?? CLOSED_STEP, methods: old?.methods ?? null, more: old?.more ?? false, error: null, loading: true, token };
     this.repos.set(repo.path, e);
     const on = this.wb.on, cwd = repo.path;
     cx.spawn(async (cx) => {
@@ -233,8 +245,25 @@ export class PullRequests {
         ]);
         if (this.repos.get(repo.path)?.token !== token) return;
         e.prs = [...open, ...closed]; e.more = closed.length >= e.closedLimit; e.methods = methods;
+        if (open.length) this.loadReviews(e, open, cwd, cx);
       } catch (err) { e.error = String(err?.message ?? err); }
       finally { e.loading = false; cx.notify(); }
+    });
+  }
+
+  // The review of each open pull request, read after the list shows: until then, and if the read fails,
+  // the rows keep the risk of the pull request text (or of the last read).
+  loadReviews(e, open, cwd, cx) {
+    const [, owner, name] = /github\.com\/([^/]+)\/([^/]+)\/pull\//.exec(open[0].url ?? "") ?? [];
+    if (!owner) return;
+    cx.spawn(async (cx) => {
+      try {
+        const prs = JSON.parse(await gh(["api", "graphql", "-f", "query=" + OPEN_STATUS_QUERY, "-f", "owner=" + owner, "-f", "repo=" + name, "-F", "n=" + OPEN_LIMIT,
+          "--jq", ".data.repository.pullRequests.nodes"], cwd, this.wb.on, { cx }));
+        if (this.repos.get(cwd) !== e) return;
+        e.reviews = new Map(prs.map(p => [p.number, reviewOf(p.commits.nodes)]));
+        cx.notify();
+      } catch { /* the rows keep the risk they have */ }
     });
   }
 
@@ -271,14 +300,14 @@ export class PullRequests {
   // has a bar in its verdict's color, its risk and its first problem (or "Ready").
   prRow(repo, pr, t) {
     const { ICON, ago, withMenu } = this.ui, s = STATE[stateOf(pr)], v = verdict(pr, false);
-    const risk = pr.state === "OPEN" ? bodyRisk(pr.body) : null;
+    const risk = pr.state === "OPEN" ? riskOf(pr, this.entry(repo)?.reviews.get(pr.number)) : null;
     // The pull request of the branch you are on reads in bold.
     const current = !repo.detached && pr.headRefName === repo.branch && pr.state === "OPEN";
     const id = "pr-" + repo.path + ":" + pr.number;
     const menu = [{ label: "Copy Pull Request Number", copy: "#" + pr.number }, { label: "Copy Link", copy: pr.url }, { label: "Copy Branch Name", copy: pr.headRefName }];
     const tip = [pr.title, pr.headRefName + " → " + pr.baseRefName, current && "Your current branch",
       v && v.title + (v.reasons.length ? ": " + v.reasons.map(r => r[1].replace(/:.*/, "")).join(", ") : ""),
-      risk && "Risk: " + RISK[risk.level][0] + (risk.text ? " — " + risk.text : "")].filter(Boolean).join("\n");
+      risk && "Risk: " + RISK[risk.level][0] + (risk.text ? " — " + risk.text : "") + (risk.reviewed ? " (devkit review, round " + (risk.round ?? "?") + ")" : " (author's estimate)")].filter(Boolean).join("\n");
     return withMenu(h_flex().id(id), menu).h(PR_ROW).flex_none().pl(2).pr(6).gap(7).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
       .tooltip(tip)
       .on_click((_e, cx) => this.open(repo, pr, cx))
