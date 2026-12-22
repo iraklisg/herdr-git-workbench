@@ -131,7 +131,8 @@ a refresh button in the header.
 - **Pull request rows**, 42px, two lines: a 3px bar in the verdict's color
   (none when not open), a 14px state icon (Lucide git-pull-request `ansi2`,
   git-pull-request-draft `dim`, git-merge `ansi5`, git-pull-request-closed
-  `ansi1`) and the title (semibold when it is the current branch); then `#N`,
+  `ansi1`) and the title (semibold when you opened it: the author is your `gh api user`
+  login); then `#N` (`accent` when it is the current branch),
   the author, the age, and for an open one the risk (a 7px dot and the word,
   from the text only) and a 10px chip with the worst reason, or "Ready". The
   tooltip adds the verdict and the risk text. The list gets no merge state
@@ -326,7 +327,7 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
   `restore --staged -- <paths>`, or `rm --cached -f -q -r -- <paths>` when the
   repo has no commit yet; discard: `restore --worktree -- <tracked paths>`
   and `clean -f -q -- <untracked paths>`.
-  PRs (only while it shows, `gh` with prompts and colors off): `pr list --state open|closed --json …`,
+  PRs (only while it shows, `gh` with prompts and colors off): `api user` (your login, the same one read as for History), `pr list --state open|closed --json …`,
   `repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed`, `pr view <n> --json …`,
   `api graphql` for the commit statuses of the pull request's last 50 commits (owner and name from its link; the status descriptions, the devkit review and its risk),
   and `pr merge <n> --merge|--squash|--rebase --match-head-commit <sha>`. Resolve with agent: `sh -c` listing

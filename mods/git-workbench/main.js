@@ -116,24 +116,24 @@ function parseNumstat(text, into) {
 // %aN and %aE: the author after .mailmap, so a mailmap can join a person's old names and emails.
 const LOG_FORMAT = "--format=%H%x1f%h%x1f%P%x1f%aN%x1f%aE%x1f%at%x1f%D%x1f%s%x1e", COMMITS = 50;
 
-// Your GitHub account's commit emails on a machine: both noreply forms (<id>+<login>@ and the older
+// Your GitHub account on a machine: { login, emails }. The emails are the ones on your commits: both noreply forms (<id>+<login>@ and the older
 // <login>@users.noreply.github.com) and the profile's public email. GitHub writes the noreply one on
-// commits made on the web, merges included. One `gh api user` per machine; [] without gh or a sign-in.
+// commits made on the web, merges included. One `gh api user` per machine; without gh or a sign-in, no login and no emails.
 // A failed read is tried again after a minute, not on every refresh.
-const githubIds = new Map();
-function githubEmails(on) {
-  const key = on ?? "", hit = githubIds.get(key);
-  if (hit && (hit.ok || Date.now() - hit.at < 60000)) return hit.emails;
-  const entry = { at: Date.now(), ok: false, emails: null };
-  entry.emails = exec("env", ["GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "gh", "api", "user", "--jq", '[.login, (.id | tostring), (.email // "")] | @tsv'], { on, timeout: 15000 })
+const githubAccounts = new Map();
+function githubAccount(on) {
+  const key = on ?? "", hit = githubAccounts.get(key);
+  if (hit && (hit.ok || Date.now() - hit.at < 60000)) return hit.account;
+  const entry = { at: Date.now(), ok: false, account: null };
+  entry.account = exec("env", ["GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "gh", "api", "user", "--jq", '[.login, (.id | tostring), (.email // "")] | @tsv'], { on, timeout: 15000 })
     .then((r) => {
       const [login, id, email] = r.code === 0 ? r.stdout.trim().split("\t") : [];
-      if (!login) return [];
+      if (!login) return { login: null, emails: [] };
       entry.ok = true;
-      return [id + "+" + login + "@users.noreply.github.com", login + "@users.noreply.github.com", email].filter(Boolean).map(e => e.toLowerCase());
-    }, () => []);
-  githubIds.set(key, entry);
-  return entry.emails;
+      return { login, emails: [id + "+" + login + "@users.noreply.github.com", login + "@users.noreply.github.com", email].filter(Boolean).map(e => e.toLowerCase()) };
+    }, () => ({ login: null, emails: [] }));
+  githubAccounts.set(key, entry);
+  return entry.account;
 }
 function parseLog(text) {
   return text.split("\x1e").map(s => s.replace(/^\n/, "")).filter(Boolean).map((rec) => {
@@ -385,7 +385,7 @@ export default class GitWorkbench extends View {
     this.open = null; this.selected = null; this.editing = false;
     // History: which commits show their files, those files (by repo and sha), and how many commits per repo.
     this.view = "changes"; this.expanded = new Set(); this.commitFiles = new Map(); this.limits = new Map();
-    this.prs = new PullRequests(this, { ICON, ago, when, withMenu });
+    this.prs = new PullRequests(this, { ICON, ago, when, withMenu, githubAccount });
     this.listScroll = { changes: ScrollHandle.new(), history: ScrollHandle.new(), prs: ScrollHandle.new() };
     if (checking()) return;
     this.refresh(cx);
@@ -544,11 +544,11 @@ export default class GitWorkbench extends View {
     const config = (...args) => exec("git", [...READ, "config", ...args], { cwd: repo.path, on: this.on }).then(r => r.code === 0 ? r.stdout.trim() : "", () => "");
     const [log, email, global, github, name] = await Promise.all([
       exec("git", [...READ, "log", LOG_FORMAT, "--date-order", "-n", String(limit + 1), "--branches", "--remotes", "--tags", "HEAD", "--"], { cwd: repo.path, on: this.on }),
-      config("user.email"), config("--global", "user.email"), githubEmails(this.on), config("user.name")]);
+      config("user.email"), config("--global", "user.email"), githubAccount(this.on), config("user.name")]);
     if (log.code !== 0) throw new Error(log.stderr.trim() || "git log failed");
     const all = parseLog(log.stdout), commits = all.slice(0, limit), graph = layoutGraph(commits);
     const lanes = Math.max(1, ...graph.map(g => Math.max(g.top.length, g.bottom.length, g.col + 1)));
-    return { commits, graph, width: GRAPH_PAD * 2 + LANE * Math.min(lanes, MAX_LANES), more: all.length > limit, me: { emails: new Set([email, global, ...github].filter(Boolean).map(e => e.toLowerCase())), name } };
+    return { commits, graph, width: GRAPH_PAD * 2 + LANE * Math.min(lanes, MAX_LANES), more: all.length > limit, me: { emails: new Set([email, global, ...github.emails].filter(Boolean).map(e => e.toLowerCase())), name } };
   }
 
   // A commit's files open on a click: its changes against its first parent (the empty tree for a first commit).

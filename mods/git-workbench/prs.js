@@ -187,12 +187,12 @@ function riskOf(pr, review) {
 }
 
 export class PullRequests {
-  // wb: the panel. ui: the panel's module helpers { ICON, ago, when, withMenu }.
+  // wb: the panel. ui: the panel's module helpers { ICON, ago, when, withMenu, githubAccount }.
   constructor(wb, ui) { this.wb = wb; this.ui = ui; this.reset(); }
 
   // A new project: nothing read yet.
   reset() {
-    this.repos = new Map();   // repo path -> { prs, error, loading, closedLimit, more, methods, token }
+    this.repos = new Map();   // repo path -> { prs, error, loading, closedLimit, more, methods, login, token }
     this.opened = new Set();  // the groups that start folded (Merged, Closed) and were opened
     this.detail = null;       // the pull request shown: { repo, number, pr, data, loading, error, full }
     this.method = new Map();  // repo path -> the merge method picked in the dropdown (a METHODS row)
@@ -230,7 +230,7 @@ export class PullRequests {
 
   load(repo, cx) {
     const old = this.repos.get(repo.path), token = {};
-    const e = { prs: old?.prs ?? null, reviews: old?.reviews ?? new Map(), closedLimit: old?.closedLimit ?? CLOSED_STEP, methods: old?.methods ?? null, more: old?.more ?? false, error: null, loading: true, token };
+    const e = { prs: old?.prs ?? null, reviews: old?.reviews ?? new Map(), closedLimit: old?.closedLimit ?? CLOSED_STEP, methods: old?.methods ?? null, more: old?.more ?? false, login: old?.login ?? null, error: null, loading: true, token };
     this.repos.set(repo.path, e);
     const on = this.wb.on, cwd = repo.path;
     cx.spawn(async (cx) => {
@@ -239,12 +239,13 @@ export class PullRequests {
       try {
         // "closed" includes the merged ones, as on GitHub. Without the merge methods the list still
         // shows: the merge button then says it cannot read them.
-        const [open, closed, methods] = await Promise.all([
+        const [open, closed, methods, account] = await Promise.all([
           list("open", OPEN_LIMIT), list("closed", e.closedLimit),
           read(["repo", "view", "--json", REPO_FIELDS]).catch(() => e.methods),
+          this.ui.githubAccount(on),
         ]);
         if (this.repos.get(repo.path)?.token !== token) return;
-        e.prs = [...open, ...closed]; e.more = closed.length >= e.closedLimit; e.methods = methods;
+        e.prs = [...open, ...closed]; e.more = closed.length >= e.closedLimit; e.methods = methods; e.login = account.login ?? e.login;
         if (open.length) this.loadReviews(e, open, cwd, cx);
       } catch (err) { e.error = String(err?.message ?? err); }
       finally { e.loading = false; cx.notify(); }
@@ -301,7 +302,8 @@ export class PullRequests {
   prRow(repo, pr, t) {
     const { ICON, ago, withMenu } = this.ui, s = STATE[stateOf(pr)], v = verdict(pr, false);
     const risk = pr.state === "OPEN" ? riskOf(pr, this.entry(repo)?.reviews.get(pr.number)) : null;
-    // The pull request of the branch you are on reads in bold.
+    // Your pull requests read in bold, like your commits in History; the one of the branch you are on has its number in the accent color.
+    const login = this.entry(repo)?.login, mine = Boolean(login) && pr.author?.login === login;
     const current = !repo.detached && pr.headRefName === repo.branch && pr.state === "OPEN";
     const id = "pr-" + repo.path + ":" + pr.number;
     const menu = [{ label: "Copy Pull Request Number", copy: "#" + pr.number }, { label: "Copy Link", copy: pr.url }, { label: "Copy Branch Name", copy: pr.headRefName }];
@@ -314,9 +316,9 @@ export class PullRequests {
       .child(div().w(3).h(PR_ROW - 12).flex_none().rounded(2).when(Boolean(v), (e) => e.bg(LEVEL_COLOR[v.level](t))))
       .child(svg(ICON(s.icon)).size(14).flex_none().text_color(s.color(t)))
       .child(v_flex().flex_1().min_w(0).gap(2)
-        .child(div().truncate().when(current, (e) => e.font_semibold()).child(pr.title))
+        .child(div().truncate().when(mine, (e) => e.font_semibold()).child(pr.title))
         .child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
-          .child(div().flex_none().child("#" + pr.number))
+          .child(div().flex_none().when(current, (e) => e.text_color(t.accent)).child("#" + pr.number))
           .child(div().min_w(0).truncate().child(pr.author?.login ?? "ghost"))
           .child(div().flex_none().child(ago(seconds(pr.updatedAt))))
           .child(div().flex_1())
