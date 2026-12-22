@@ -48,7 +48,7 @@ A cloned layout does not get Herdr's later changes to the original layout.
 
 ## Add repositories
 
-Click the layers button in the panel header, then **Add folder…** and pick a
+Click the folder-plus button in the panel header, then **Add folder…** and pick a
 repository inside the project (or next to it). Click **Done**. The list is kept
 per project in Herdr's shared state.
 

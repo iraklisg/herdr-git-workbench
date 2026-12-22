@@ -28,7 +28,7 @@ no bottom border, and their titles and view tabs are medium, not semibold.
   the text lines up with the list. The selected one has the `selected` fill
   and `foreground` text; the others are `dim`, with the `hover` fill and
   `foreground` text on hover. Their titles are semibold; free space; in Changes, total `+N` in `ansi2` and `−N` in `ansi1` (11px);
-  a 24px "layers" icon button (radius 6px) that opens the repository editor.
+  a 24px "folder-plus" icon button (radius 6px) that opens the repository editor.
 - **List**, 6px padding, scrolls with a vertical scrollbar. For each repository:
   - A 6px gap before every repository except the first.
   - **Repo band**, 30px, radius 6px, `raised` fill, 6px side padding, 6px gaps:
@@ -246,7 +246,7 @@ a refresh button in the header.
   (no horizontal scroll); with wrap both sides of a row take the taller height.
 - The discard bar and the error note show under the diff too.
 
-**Repository editor** (the layers button, shown in place of the list):
+**Repository editor** (the folder-plus button, shown in place of the list):
 "Repositories in <root>" (12px, `muted`); the root with "project root";
 each added repo by its path with a × button; an "Add folder…" button (only on
 this computer) and a "Done" button (26px high, 1px border, radius 6px).
@@ -297,7 +297,7 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
 - One mod, `mods/git-workbench/`: `main.js`, `prs.js` (the PRs view), `mod.json`
   (`{"place": "right", "size": 368}`), `icons/` (Lucide: book-marked, bot,
   chevron-down, chevron-right, cloud-upload, copy, external-link, folder, git-branch, git-merge,
-  git-pull-request, git-pull-request-closed, git-pull-request-draft, layers, minus, plus, refresh-cw, undo-2, x).
+  git-pull-request, git-pull-request-closed, git-pull-request-draft, folder-plus, minus, plus, refresh-cw, undo-2, x).
 - gpui-kit: `View`, `div`, `svg`, `PathBuilder` (with `window.paint_path`); gpui-base: `v_flex`, `h_flex`,
   `Scrollbar`, `v_virtual_list`. Element events: `on_click`, `on_hover`,
   `tooltip`, `track_scroll` with gpui-base's `ScrollHandle`,
@@ -379,7 +379,7 @@ this computer) and a "Done" button (26px high, 1px border, radius 6px).
 - `herdr-app check mods/git-workbench` passes.
 - In a repo with changes, the panel shows the repo band with its branch, and
   the Staged and Unstaged groups as trees with compact folders.
-- After you add a nested repo with the layers button, it shows as its own
+- After you add a nested repo with the folder-plus button, it shows as its own
   section with a path hint, and it no longer shows as an untracked folder in
   its parent. The list stays after a restart.
 - + on an unstaged file moves it to Staged; − moves it back.

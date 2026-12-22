@@ -1182,7 +1182,7 @@ export default class GitWorkbench extends View {
         .when(this.view === "prs" && Boolean(this.root) && !this.editing, (e) => e.child(this.prs.refreshButton("prs-reload", t, (cx) => this.prs.reload(cx), this.prs.loading())))
         .when(Boolean(this.root), (e) => e.child(div().id("edit-repos").size(24).flex().items_center().justify_center().rounded(6).cursor_pointer()
           .when(this.editing, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.editRepos(cx))
-          .child(svg(ICON("layers")).size(14).text_color(t.muted)))))
+          .child(svg(ICON("folder-plus")).size(14).text_color(t.muted)))))
       .child(div().relative().flex_1().min_h(0).child(list).child(Scrollbar.vertical(listId).absolute().inset_0())));
   }
 
