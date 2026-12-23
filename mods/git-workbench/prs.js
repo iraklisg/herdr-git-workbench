@@ -519,7 +519,8 @@ export class PullRequests {
       .child(div().flex_none().max_w(150).truncate().text_size(12).child(i.name))
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(i.note))
       .when(Boolean(i.url), (e) => e.child(svg(this.ui.ICON("external-link")).size(11).flex_none().text_color(t.dim)));
-    return v_flex().rounded(8).border_1().border_color(color + "66").overflow_hidden()
+    // flex_none: overflow_hidden lets a flex child shrink to nothing, so a long description would squeeze the card out.
+    return v_flex().flex_none().rounded(8).border_1().border_color(color + "66").overflow_hidden()
       .when(Boolean(band), (e) => e.child(band))
       .child(grid)
       .when(d.checks && items.length > 0, (e) => e.child(v_flex().py(3).border_t(1).border_color(line).children(items.map(checkRow))))
