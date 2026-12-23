@@ -128,13 +128,15 @@ a refresh button in the header.
 - **Risk**: the devkit review's level ("reviewed, round N"), else the first
   line under `## Risk` in the pull request text ("🟢 Low — …", shown as
   "author's estimate"). Low is green, Medium amber, High red.
-- **Pull request rows**, 42px, two lines: a 3px bar in the verdict's color
-  (none when not open), a 14px state icon (Lucide git-pull-request `ansi2`,
+- **Pull request rows**, 42px, two lines: a 14px state icon (Lucide git-pull-request `dim`,
   git-pull-request-draft `dim`, git-merge `ansi5`, git-pull-request-closed
   `ansi1`) and the title (semibold when you opened it: the author is your `gh api user`
   login); then `#N` (`accent` when it is the current branch),
-  the author, the age, and for an open one the risk (a 7px dot and the word,
-  from the text only) and a 10px chip with the worst reason, or "Ready". The
+  the author, the age, and for an open one the risk as text ("Medium risk",
+  `dim`; High is `foreground`). At the right end, what an open one needs next:
+  a red reason is a 10px filled chip; else your next step ("Not verified",
+  "Behind") is `working` text; else a wait (running checks, a requested review,
+  a draft) is `dim` text; else "Ready" is `ansi2` text. The
   tooltip adds the verdict and the risk text. The list gets no merge state
   from GitHub for every pull request, so a conflict can show only in the
   detail. Right-click copies the number, the link or the branch.

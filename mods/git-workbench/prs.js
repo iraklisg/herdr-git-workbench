@@ -116,6 +116,8 @@ function checkItems(rollup, statuses) {
 // The colors of a verdict, a check and a risk: red stops, amber asks for a look, green is good.
 const LEVEL_COLOR = { red: (t) => t.ansi1, amber: (t) => t.working, green: (t) => t.ansi2, grey: (t) => t.dim };
 const LEVEL_GLYPH = { red: "✗", amber: "●", green: "✓", grey: "–" };
+// The amber reasons that wait for you, not for a check or a reviewer.
+const TODO = new Set(["Not verified", "Behind"]);
 const SEVERITY = { red: 3, amber: 2, grey: 1, green: 0 };
 
 // Whether an open pull request is ready to merge, and why not. Each reason is [short, long, level, block]:
@@ -298,7 +300,7 @@ export class PullRequests {
   }
 
   // Two lines, like GitHub's list: the title, then the number, the author and the age. An open pull request
-  // has a bar in its verdict's color, its risk and its first problem (or "Ready").
+  // also has its risk with those facts, and at the right end what it needs next (or "Ready").
   prRow(repo, pr, t) {
     const { ICON, ago, withMenu } = this.ui, s = STATE[stateOf(pr)], v = verdict(pr, false);
     const risk = pr.state === "OPEN" ? riskOf(pr, this.entry(repo)?.reviews.get(pr.number)) : null;
@@ -310,28 +312,28 @@ export class PullRequests {
     const tip = [pr.title, pr.headRefName + " → " + pr.baseRefName, current && "Your current branch",
       v && v.title + (v.reasons.length ? ": " + v.reasons.map(r => r[1].replace(/:.*/, "")).join(", ") : ""),
       risk && "Risk: " + RISK[risk.level][0] + (risk.text ? " — " + risk.text : "") + (risk.reviewed ? " (devkit review, round " + (risk.round ?? "?") + ")" : " (author's estimate)")].filter(Boolean).join("\n");
-    return withMenu(h_flex().id(id), menu).h(PR_ROW).flex_none().pl(2).pr(6).gap(7).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+    return withMenu(h_flex().id(id), menu).h(PR_ROW).flex_none().pl(12).pr(6).gap(7).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
       .tooltip(tip)
       .on_click((_e, cx) => this.open(repo, pr, cx))
-      .child(div().w(3).h(PR_ROW - 12).flex_none().rounded(2).when(Boolean(v), (e) => e.bg(LEVEL_COLOR[v.level](t))))
-      .child(svg(ICON(s.icon)).size(14).flex_none().text_color(s.color(t)))
+      .child(svg(ICON(s.icon)).size(14).flex_none().text_color(pr.state === "OPEN" ? t.dim : s.color(t)))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().truncate().when(mine, (e) => e.font_semibold()).child(pr.title))
         .child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
           .child(div().flex_none().when(current, (e) => e.text_color(t.accent)).child("#" + pr.number))
           .child(div().min_w(0).truncate().child(pr.author?.login ?? "ghost"))
           .child(div().flex_none().child(ago(seconds(pr.updatedAt))))
+          .when(Boolean(risk), (e) => e.child(div().flex_none().when(risk.level === "high", (x) => x.text_color(t.foreground)).child(RISK[risk.level][0] + " risk")))
           .child(div().flex_1())
-          .when(Boolean(risk), (e) => e.child(this.riskTag(risk, t)))
-          .when(Boolean(v), (e) => e.child(v.reasons.length ? this.chip(v.reasons[0][0], LEVEL_COLOR[v.reasons[0][2]](t), t) : this.chip("Ready", t.ansi2, t)))));
+          .when(Boolean(v), (e) => e.child(this.nextStep(v, t)))));
   }
 
-  // A colored dot and the risk word, like the 🟢 in the pull request text.
-  riskTag(risk, t) {
-    const [label, level] = RISK[risk.level], color = LEVEL_COLOR[level](t);
-    return h_flex().flex_none().gap(4).items_center()
-      .child(div().size(7).flex_none().rounded_full().bg(color))
-      .child(div().text_size(10.5).text_color(t.muted).child(label));
+  // What an open pull request needs next. Only a red reason is a filled chip; your own next step is amber
+  // text and goes before a wait (a running check, a requested review, a draft), which is grey text.
+  nextStep(v, t) {
+    const top = v.reasons[0], todo = v.reasons.find(r => TODO.has(r[0]));
+    if (top?.[2] === "red") return this.chip(top[0], t.ansi1, t);
+    const [text, color] = !top ? ["Ready", t.ansi2] : todo ? [todo[0], t.working] : [top[0], t.dim];
+    return div().flex_none().text_color(color).child(text);
   }
 
   chip(text, color, t) {
@@ -517,7 +519,8 @@ export class PullRequests {
       .child(div().flex_none().max_w(150).truncate().text_size(12).child(i.name))
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(i.note))
       .when(Boolean(i.url), (e) => e.child(svg(this.ui.ICON("external-link")).size(11).flex_none().text_color(t.dim)));
-    return v_flex().rounded(8).border_1().border_color(color + "66").overflow_hidden()
+    // flex_none: overflow_hidden lets a flex child shrink to nothing, so a long description would squeeze the card out.
+    return v_flex().flex_none().rounded(8).border_1().border_color(color + "66").overflow_hidden()
       .when(Boolean(band), (e) => e.child(band))
       .child(grid)
       .when(d.checks && items.length > 0, (e) => e.child(v_flex().py(3).border_t(1).border_color(line).children(items.map(checkRow))))
